@@ -81,6 +81,24 @@ aero = nf.get_aero_from_airfoil(  # You can use AeroSandbox airfoils as an entry
 # `aero` is a dictionary with keys: ["analysis_confidence", "CL", "CD", "CM", "Top_Xtr", "Bot_Xtr", ...]
 ```
 
+NeuralFoil can also return the derivatives of every output with respect to every input, which is useful for gradient-based optimization:
+
+```python
+aero, jacobian = nf.get_aero_and_jacobian_from_kulfan_parameters(
+    kulfan_parameters=asb.Airfoil("naca4412").to_kulfan_airfoil().kulfan_parameters,
+    alpha=np.linspace(-5, 15, 21),
+    Re=5e6,
+)
+
+# `aero` is the same dictionary as above. `jacobian` is an array of shape (N_cases, N_outputs, N_inputs),
+# whose outputs and inputs are named (in order) by `nf.jacobian_output_names` and `nf.jacobian_input_names`.
+i_CL = nf.jacobian_output_names.index("CL")
+i_alpha = nf.jacobian_input_names.index("alpha")
+jacobian[:, i_CL, i_alpha]  # Lift curve slope [1/deg] at each alpha
+```
+
+These derivatives are computed analytically, by differentiating through the neural network, so they are exact (to floating-point precision) and need only NumPy inputs. (If you instead call NeuralFoil with CasADi inputs, as in an AeroSandbox optimization problem, CasADi differentiates it automatically.)
+
 ## Performance
 
 ### Accuracy
@@ -212,7 +230,7 @@ Why not just use XFoil directly?
 > XFoil is a truly excellent piece of aerospace software engineering and is the gold standard of airfoil analysis, for good reason. When its assumptions hold (airfoils in subsonic flow without massive separation), [**XFoil's accuracy actually exceeds that of RANS CFD**](https://www.sciencedirect.com/science/article/abs/pii/S1270963816300839), yet it has ~1000x lower computational cost. XFoil shines in particular for human-in-the-loop airfoil design. However, XFoil is not the right tool for all applications, for a few reasons:
 > 
 > - XFoil exhibits hysteresis: you can get slightly different solutions (for the same airfoil, $\alpha$, and $Re$) depending on whether you sweep $\alpha$ up or down, as Newton iteration is resumed from the last converged solution and uniqueness is not guaranteed. This hysteresis can be a big problem for design optimization.
-> - XFoil is not differentiable, in the sense that it doesn't tell you how performance changes w.r.t. airfoil shape (via, for example, an adjoint). That's okay—NeuralFoil doesn't either, at least out-of-the-box. However, the "path to obtain an efficient gradient" is very straightforward for NeuralFoil's pure NumPy code, where many excellent options exist (e.g., [JAX](https://github.com/jax-ml/jax)). In contrast, gradient options for Fortran code (the language XFoil is in) either don't exist or are significantly less advanced (e.g., Tapenade). The most promising option for XFoil is probably [CMPLXFOIL](https://github.com/mdolab/CMPLXFOIL), which computes complex-step (effectively, forward-mode) gradients. However, even if you can get a gradient from XFoil, it still may not be very useful, because...
+> - XFoil is not differentiable, in the sense that it doesn't tell you how performance changes w.r.t. airfoil shape (via, for example, an adjoint). NeuralFoil does: `nf.get_aero_and_jacobian_from_kulfan_parameters()` returns exact derivatives of all of its outputs. Beyond that, the "path to obtain an efficient gradient" is very straightforward for NeuralFoil's pure NumPy code, where many excellent options exist (e.g., [JAX](https://github.com/jax-ml/jax)). In contrast, gradient options for Fortran code (the language XFoil is in) either don't exist or are significantly less advanced (e.g., Tapenade). The most promising option for XFoil is probably [CMPLXFOIL](https://github.com/mdolab/CMPLXFOIL), which computes complex-step (effectively, forward-mode) gradients. However, even if you can get a gradient from XFoil, it still may not be very useful, because...
 > - [XFoil's solutions intrinsically lack $C^1$-continuity](./studies/nf_vs_xf_smoothness_demo.svg). NeuralFoil, by contrast, is guaranteed to be $C^\infty$-continuous by construction. This is critical for gradient-based optimization.
 >   - Even if one tries to compute gradients of XFoil's outputs by finite-differencing or complex-stepping, these gradients are often inaccurate.
 >   - Notably, this is *not* just due to limited precision of XFoil's reported outputs - even at arbitrary floating point precision, its actual mathematical formulation is fundamentally not $C^1$-continuous.
