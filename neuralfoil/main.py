@@ -54,6 +54,145 @@ def _squared_mahalanobis_distance(x: np.ndarray) -> np.ndarray:
     return np.sum(x_minus_mean @ d["inv_cov_inputs_scaled"] * x_minus_mean, axis=1)
 
 
+def _get_network_inputs(
+    kulfan_parameters: dict[str, float | np.ndarray],
+    alpha: float | np.ndarray,
+    Re: float | np.ndarray,
+    n_crit: float | np.ndarray,
+    xtr_upper: float | np.ndarray,
+    xtr_lower: float | np.ndarray,
+) -> np.ndarray:
+    """
+    Maps an aerodynamics case into the input latent space of the neural network.
+
+    Args: See `get_aero_from_kulfan_parameters()`.
+
+    Returns:
+        Points in the input latent space. Shape: (N_cases, N_inputs)
+    """
+    ### Validate inputs
+    for key in ("upper_weights", "lower_weights"):
+        n_weights = np.length(kulfan_parameters[key])
+        if n_weights != 8:
+            raise ValueError(
+                f"NeuralFoil's neural networks expect exactly 8 CST weights per side, but "
+                f"`kulfan_parameters[{key!r}]` has {n_weights}. If your airfoil is parameterized "
+                f"with a different CST resolution, refit it with 8 weights per side (e.g., via "
+                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side=8)`)."
+            )
+
+    ### Prepare the inputs for the neural network
+    input_rows: list[float | np.ndarray] = [
+        *[kulfan_parameters["upper_weights"][i] for i in range(8)],
+        *[kulfan_parameters["lower_weights"][i] for i in range(8)],
+        kulfan_parameters["leading_edge_weight"],
+        kulfan_parameters["TE_thickness"] * 50,
+        np.sind(2 * alpha),
+        np.cosd(alpha),
+        1 - np.cosd(alpha) ** 2,
+        (np.log(Re) - 12.5) / 3.5,
+        # No mach parameter in this version
+        (n_crit - 9) / 4.5,
+        xtr_upper,
+        xtr_lower,
+    ]
+
+    ### Handle the vectorization, where here we figure out how many cases the user wants to run
+    N_cases = 1  # TODO rework this with np.atleast1d
+    for row in input_rows:
+        if np.length(row) > 1:
+            if N_cases == 1:
+                N_cases = np.length(row)
+            else:
+                if np.length(row) != N_cases:
+                    raise ValueError(
+                        f"The inputs to the neural network must all have the same length. (Conflicting lengths: {N_cases} and {np.length(row)})"
+                    )
+
+    for i, row in enumerate(input_rows):
+        input_rows[i] = np.ones(N_cases) * row
+
+    return np.stack(input_rows, axis=1)  # shape: (N_cases, N_inputs)
+
+
+def _get_layer_indices(nn_params: dict[str, np.ndarray]) -> list[int]:
+    """
+    Determines the structure of a neural network (i.e., how many layers it has) by looking at the keys of its
+    dictionary of saved weights/biases.
+
+    Args:
+        nn_params: The saved weights/biases of the neural network.
+
+    Returns:
+        The indices of the layers, in order of evaluation.
+    """
+    try:
+        return sorted({int(key.split(".")[1]) for key in nn_params.keys()})
+    except (TypeError, ValueError, IndexError) as e:
+        raise ValueError(
+            f"Got an unexpected neural network file format.\n"
+            f"Dictionary keys should be strings of the form 'net.0.weight', 'net.0.bias', 'net.2.weight', etc.'.\n"
+            f"Instead, got keys of the form {nn_params.keys()}.\n"
+        ) from e
+
+
+def _flip_inputs(x: np.ndarray) -> np.ndarray:
+    """
+    Flips a set of points in the input latent space, giving the inputs that describe the same case with the
+    airfoil mirrored about its chordline and the angle of attack negated.
+
+    Args:
+        x: Points in the input latent space. Shape: (N_cases, N_inputs)
+
+    Returns:
+        The flipped points. Shape: (N_cases, N_inputs)
+    """
+    x_flipped = (
+        x + 0.0
+    )  # This is an array-api-agnostic way to force a memory copy of the array to be made.
+    x_flipped[:, :8] = (
+        x[:, 8:16] * -1
+    )  # switch kulfan_lower with a flipped kulfan_upper
+    x_flipped[:, 8:16] = (
+        x[:, :8] * -1
+    )  # switch kulfan_upper with a flipped kulfan_lower
+    x_flipped[:, 16] = -1 * x[:, 16]  # flip kulfan_LE_weight
+    x_flipped[:, 18] = -1 * x[:, 18]  # flip sin(2a)
+    x_flipped[:, 23] = x[:, 24]  # flip xtr_upper with xtr_lower
+    x_flipped[:, 24] = x[:, 23]  # flip xtr_lower with xtr_upper
+    return x_flipped
+
+
+def _unflip_outputs(y_flipped: np.ndarray) -> np.ndarray:
+    """
+    Maps outputs of the network evaluated on flipped inputs (see `_flip_inputs()`) back to the normal
+    orientation.
+
+    Args:
+        y_flipped: Network outputs in the output latent space. Shape: (N_cases, N_outputs)
+
+    Returns:
+        The unflipped outputs. Shape: (N_cases, N_outputs)
+    """
+    y_unflipped = (
+        y_flipped + 0.0
+    )  # This is an array-api-agnostic way to force a memory copy of the array to be made.
+    y_unflipped[:, 1] = y_flipped[:, 1] * -1  # CL
+    y_unflipped[:, 3] = y_flipped[:, 3] * -1  # CM
+    y_unflipped[:, 4] = y_flipped[:, 5]  # switch Top_Xtr with Bot_Xtr
+    y_unflipped[:, 5] = y_flipped[:, 4]  # switch Bot_Xtr with Top_Xtr
+
+    # switch upper and lower Ret, H
+    N = Data.N
+    y_unflipped[:, 6 : 6 + N * 2] = y_flipped[:, 6 + N * 3 : 6 + N * 5]
+    y_unflipped[:, 6 + N * 3 : 6 + N * 5] = y_flipped[:, 6 : 6 + N * 2]
+
+    # switch upper_bl_ue/vinf with lower_bl_ue/vinf
+    y_unflipped[:, 6 + N * 2 : 6 + N * 3] = -1 * y_flipped[:, 6 + N * 5 : 6 + N * 6]
+    y_unflipped[:, 6 + N * 5 : 6 + N * 6] = -1 * y_flipped[:, 6 + N * 2 : 6 + N * 3]
+    return y_unflipped
+
+
 def get_aero_from_kulfan_parameters(
     kulfan_parameters: dict[str, float | np.ndarray],
     alpha: float | np.ndarray,
@@ -150,62 +289,20 @@ def get_aero_from_kulfan_parameters(
         )
     nn_params: dict[str, np.ndarray] = _nn_parameters[model_size]
 
-    for key in ("upper_weights", "lower_weights"):
-        n_weights = np.length(kulfan_parameters[key])
-        if n_weights != 8:
-            raise ValueError(
-                f"NeuralFoil's neural networks expect exactly 8 CST weights per side, but "
-                f"`kulfan_parameters[{key!r}]` has {n_weights}. If your airfoil is parameterized "
-                f"with a different CST resolution, refit it with 8 weights per side (e.g., via "
-                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side=8)`)."
-            )
-
     ### Prepare the inputs for the neural network
-    input_rows: list[float | np.ndarray] = [
-        *[kulfan_parameters["upper_weights"][i] for i in range(8)],
-        *[kulfan_parameters["lower_weights"][i] for i in range(8)],
-        kulfan_parameters["leading_edge_weight"],
-        kulfan_parameters["TE_thickness"] * 50,
-        np.sind(2 * alpha),
-        np.cosd(alpha),
-        1 - np.cosd(alpha) ** 2,
-        (np.log(Re) - 12.5) / 3.5,
-        # No mach parameter in this version
-        (n_crit - 9) / 4.5,
-        xtr_upper,
-        xtr_lower,
-    ]
-
-    ### Handle the vectorization, where here we figure out how many cases the user wants to run
-    N_cases = 1  # TODO rework this with np.atleast1d
-    for row in input_rows:
-        if np.length(row) > 1:
-            if N_cases == 1:
-                N_cases = np.length(row)
-            else:
-                if np.length(row) != N_cases:
-                    raise ValueError(
-                        f"The inputs to the neural network must all have the same length. (Conflicting lengths: {N_cases} and {np.length(row)})"
-                    )
-
-    for i, row in enumerate(input_rows):
-        input_rows[i] = np.ones(N_cases) * row
-
-    x = np.stack(input_rows, axis=1)  # shape: (N_cases, N_inputs)
+    x = _get_network_inputs(
+        kulfan_parameters=kulfan_parameters,
+        alpha=alpha,
+        Re=Re,
+        n_crit=n_crit,
+        xtr_upper=xtr_upper,
+        xtr_lower=xtr_lower,
+    )  # shape: (N_cases, N_inputs)
     ##### Evaluate the neural network
 
     ### First, determine what the structure of the neural network is (i.e., how many layers it has) by looking at the keys.
     # These keys come from the dictionary of saved weights/biases for the specified neural network.
-    try:
-        layer_indices: list[int] = sorted(
-            {int(key.split(".")[1]) for key in nn_params.keys()}
-        )
-    except (TypeError, ValueError, IndexError) as e:
-        raise ValueError(
-            f"Got an unexpected neural network file format.\n"
-            f"Dictionary keys should be strings of the form 'net.0.weight', 'net.0.bias', 'net.2.weight', etc.'.\n"
-            f"Instead, got keys of the form {nn_params.keys()}.\n"
-        ) from e
+    layer_indices: list[int] = _get_layer_indices(nn_params)
 
     ### Now, set up evaluation of the basic neural network.
     def net(x: np.ndarray) -> np.ndarray:
@@ -243,19 +340,7 @@ def get_aero_from_kulfan_parameters(
     # The goal here is to embed the invariant of "symmetry across alpha" into the network evaluation.
     # (This was also performed during training, so the network is "intended" to be evaluated this way.)
 
-    x_flipped = (
-        x + 0.0
-    )  # This is an array-api-agnostic way to force a memory copy of the array to be made.
-    x_flipped[:, :8] = (
-        x[:, 8:16] * -1
-    )  # switch kulfan_lower with a flipped kulfan_upper
-    x_flipped[:, 8:16] = (
-        x[:, :8] * -1
-    )  # switch kulfan_upper with a flipped kulfan_lower
-    x_flipped[:, 16] = -1 * x[:, 16]  # flip kulfan_LE_weight
-    x_flipped[:, 18] = -1 * x[:, 18]  # flip sin(2a)
-    x_flipped[:, 23] = x[:, 24]  # flip xtr_upper with xtr_lower
-    x_flipped[:, 24] = x[:, 23]  # flip xtr_lower with xtr_upper
+    x_flipped = _flip_inputs(x)
 
     y_flipped = net(x_flipped)
     y_flipped[:, 0] = y_flipped[:, 0] - _squared_mahalanobis_distance(x_flipped) / (
@@ -264,22 +349,7 @@ def get_aero_from_kulfan_parameters(
     # This was baked into training in order to ensure the network asymptotes to zero analysis confidence far away from the training data.
 
     ### The resulting outputs will also be flipped, so we need to flip them back to their normal orientation
-    y_unflipped = (
-        y_flipped + 0.0
-    )  # This is an array-api-agnostic way to force a memory copy of the array to be made.
-    y_unflipped[:, 1] = y_flipped[:, 1] * -1  # CL
-    y_unflipped[:, 3] = y_flipped[:, 3] * -1  # CM
-    y_unflipped[:, 4] = y_flipped[:, 5]  # switch Top_Xtr with Bot_Xtr
-    y_unflipped[:, 5] = y_flipped[:, 4]  # switch Bot_Xtr with Top_Xtr
-
-    # switch upper and lower Ret, H
-    N = Data.N
-    y_unflipped[:, 6 : 6 + N * 2] = y_flipped[:, 6 + N * 3 : 6 + N * 5]
-    y_unflipped[:, 6 + N * 3 : 6 + N * 5] = y_flipped[:, 6 : 6 + N * 2]
-
-    # switch upper_bl_ue/vinf with lower_bl_ue/vinf
-    y_unflipped[:, 6 + N * 2 : 6 + N * 3] = -1 * y_flipped[:, 6 + N * 5 : 6 + N * 6]
-    y_unflipped[:, 6 + N * 5 : 6 + N * 6] = -1 * y_flipped[:, 6 + N * 2 : 6 + N * 3]
+    y_unflipped = _unflip_outputs(y_flipped)
 
     ### Then, average the two outputs to get the "symmetric" result
     y_fused = (y + y_unflipped) / 2
