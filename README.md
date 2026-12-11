@@ -81,6 +81,24 @@ aero = nf.get_aero_from_airfoil(  # You can use AeroSandbox airfoils as an entry
 # `aero` is a dictionary with keys: ["analysis_confidence", "CL", "CD", "CM", "Top_Xtr", "Bot_Xtr", ...]
 ```
 
+NeuralFoil can also return the derivatives of every output with respect to every input, which is useful for gradient-based optimization:
+
+```python
+aero, jacobian = nf.get_aero_and_jacobian_from_kulfan_parameters(
+    kulfan_parameters=asb.Airfoil("naca4412").to_kulfan_airfoil().kulfan_parameters,
+    alpha=np.linspace(-5, 15, 21),
+    Re=5e6,
+)
+
+# `aero` is the same dictionary as above. `jacobian` is an array of shape (N_cases, N_outputs, N_inputs),
+# whose outputs and inputs are named (in order) by `nf.jacobian_output_names` and `nf.jacobian_input_names`.
+i_CL = nf.jacobian_output_names.index("CL")
+i_alpha = nf.jacobian_input_names.index("alpha")
+jacobian[:, i_CL, i_alpha]  # Lift curve slope [1/deg] at each alpha
+```
+
+These derivatives are computed analytically, by differentiating through the neural network, so they are exact (to floating-point precision) and need only NumPy inputs. (If you instead call NeuralFoil with CasADi inputs, as in an AeroSandbox optimization problem, CasADi differentiates it automatically.)
+
 ## Performance
 
 ### Accuracy
