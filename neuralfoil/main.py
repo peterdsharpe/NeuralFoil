@@ -10,6 +10,36 @@ nn_weights_dir = Path(__file__).parent / "nn_weights_and_biases"
 # It is made externally-accessible (`nf.bl_x_points`) in case you want to use it dynamically.
 bl_x_points = Data.bl_x_points
 
+# These are the names of the outputs and inputs of the Jacobian returned by
+# `get_aero_and_jacobian_from_kulfan_parameters()`, in the order of its axes.
+# They are made externally-accessible (`nf.jacobian_output_names`, `nf.jacobian_input_names`) so that you can index it.
+jacobian_output_names: list[str] = [
+    "analysis_confidence",
+    "CL",
+    "CD",
+    "CM",
+    "Top_Xtr",
+    "Bot_Xtr",
+    *[f"upper_bl_theta_{i}" for i in range(Data.N)],
+    *[f"upper_bl_H_{i}" for i in range(Data.N)],
+    *[f"upper_bl_ue/vinf_{i}" for i in range(Data.N)],
+    *[f"lower_bl_theta_{i}" for i in range(Data.N)],
+    *[f"lower_bl_H_{i}" for i in range(Data.N)],
+    *[f"lower_bl_ue/vinf_{i}" for i in range(Data.N)],
+]
+jacobian_input_names: list[str] = [
+    *[f"upper_weights_{i}" for i in range(8)],
+    *[f"lower_weights_{i}" for i in range(8)],
+    "leading_edge_weight",
+    "TE_thickness",
+    "alpha",
+    "Re",
+    "n_crit",
+    "xtr_upper",
+    "xtr_lower",
+]
+
+
 def _sigmoid(x: float | np.ndarray) -> float | np.ndarray:
     """Numerically stable logistic function."""
     return 0.5 * (1 + np.tanh(x / 2))
@@ -52,6 +82,23 @@ def _squared_mahalanobis_distance(x: np.ndarray) -> np.ndarray:
     mean = np.reshape(d["mean_inputs_scaled"], (1, -1))
     x_minus_mean = (x.T - mean.T).T
     return np.sum(x_minus_mean @ d["inv_cov_inputs_scaled"] * x_minus_mean, axis=1)
+
+
+def _squared_mahalanobis_distance_gradient(x: np.ndarray) -> np.ndarray:
+    """
+    Computes the gradient of `_squared_mahalanobis_distance()` with respect to the query point.
+
+    Args:
+        x: Query point in the input latent space. Shape: (N_cases, N_inputs)
+
+    Returns:
+        The gradient of the squared Mahalanobis distance. Shape: (N_cases, N_inputs)
+    """
+    d = _scaled_input_distribution
+    mean = np.reshape(d["mean_inputs_scaled"], (1, -1))
+    x_minus_mean = (x.T - mean.T).T
+    inv_cov = d["inv_cov_inputs_scaled"]
+    return x_minus_mean @ (inv_cov + inv_cov.T)
 
 
 def _get_network_inputs(
@@ -393,6 +440,201 @@ def get_aero_from_kulfan_parameters(
         **{f"lower_bl_ue/vinf_{i}": lower_bl_ue_over_vinf[:, i] for i in range(Data.N)},
     }
     return {key: np.reshape(value, -1) for key, value in results.items()}
+
+
+def get_aero_and_jacobian_from_kulfan_parameters(
+    kulfan_parameters: dict[str, float | np.ndarray],
+    alpha: float | np.ndarray,
+    Re: float | np.ndarray,
+    n_crit: float | np.ndarray = 9.0,
+    xtr_upper: float | np.ndarray = 1.0,
+    xtr_lower: float | np.ndarray = 1.0,
+    model_size: str = "xlarge",
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """
+    Computes aerodynamic coefficients and boundary layer parameters for an aerodynamics case, along with the
+    derivatives of all of these outputs with respect to all of the inputs. This is useful for gradient-based
+    optimization.
+
+    The derivatives are computed analytically, by forward-mode differentiation through the neural network, so they
+    are exact (to floating-point precision) and need no extra dependencies.
+
+    (If you instead call `get_aero_from_kulfan_parameters()` with CasADi inputs, as in an AeroSandbox optimization
+    problem, CasADi differentiates it automatically, and this function is not needed.)
+
+    Args: The same as `get_aero_from_kulfan_parameters()`. Requires numeric (NumPy or float) inputs.
+
+    Returns: A tuple of (`aero`, `jacobian`), where:
+
+        - `aero` is the dictionary returned by `get_aero_from_kulfan_parameters()`, with identical values.
+
+        - `jacobian` is an np.ndarray of shape (N_cases, N_outputs, N_inputs), where `jacobian[i, j, k]` is the
+        derivative of the j-th output with respect to the k-th input, for the i-th case. For non-vectorized
+        queries, N_cases=1.
+
+        The outputs are named (in order) by `nf.jacobian_output_names`, which are the keys of `aero`.
+
+        The inputs are named (in order) by `nf.jacobian_input_names`. These are:
+
+            - "upper_weights_0", ..., "upper_weights_7": `kulfan_parameters["upper_weights"]`
+
+            - "lower_weights_0", ..., "lower_weights_7": `kulfan_parameters["lower_weights"]`
+
+            - "leading_edge_weight": `kulfan_parameters["leading_edge_weight"]`
+
+            - "TE_thickness": `kulfan_parameters["TE_thickness"]`
+
+            - "alpha", "Re", "n_crit", "xtr_upper", "xtr_lower": The inputs of the same names.
+
+        For example, the lift curve slope is
+        `jacobian[:, nf.jacobian_output_names.index("CL"), nf.jacobian_input_names.index("alpha")]`.
+
+        Derivatives with respect to `alpha` are per degree, matching the units of `alpha`. Derivatives with respect
+        to `Re` are per unit Reynolds number. Where `Top_Xtr` or `Bot_Xtr` is clipped to 0 or 1, its derivatives
+        are zero.
+    """
+    ### Prepare the inputs for the neural network
+    x = _get_network_inputs(
+        kulfan_parameters=kulfan_parameters,
+        alpha=alpha,
+        Re=Re,
+        n_crit=n_crit,
+        xtr_upper=xtr_upper,
+        xtr_lower=xtr_lower,
+    )  # shape: (N_cases, N_inputs)
+    if np.is_casadi_type(x):
+        raise ValueError(
+            "`get_aero_and_jacobian_from_kulfan_parameters()` requires numeric inputs. For CasADi inputs, use "
+            "`get_aero_from_kulfan_parameters()`, and CasADi's automatic differentiation."
+        )
+
+    ### Compute the outputs
+    aero = get_aero_from_kulfan_parameters(
+        kulfan_parameters=kulfan_parameters,
+        alpha=alpha,
+        Re=Re,
+        n_crit=n_crit,
+        xtr_upper=xtr_upper,
+        xtr_lower=xtr_lower,
+        model_size=model_size,
+    )
+    nn_params: dict[str, np.ndarray] = _nn_parameters[model_size]
+    layer_indices: list[int] = _get_layer_indices(nn_params)
+
+    ##### Compute the derivatives of all outputs with respect to all inputs
+    # This is forward-mode differentiation, carrying the derivatives with respect to the inputs through each step of
+    # the evaluation in `get_aero_from_kulfan_parameters()`.
+    N_cases = x.shape[0]
+    N_jac_inputs = len(jacobian_input_names)
+    alpha = np.ones(N_cases) * alpha
+    Re = np.ones(N_cases) * Re
+
+    ### Derivatives of the inputs of the neural network. Shape: (N_cases, N_inputs, N_jac_inputs)
+    dx = np.zeros((N_cases, x.shape[1], N_jac_inputs))
+    for i in range(17):
+        dx[:, i, i] = 1  # Kulfan weights and LE weight
+    dx[:, 17, 17] = 50  # TE thickness
+    dx[:, 18, 18] = np.pi / 180 * 2 * np.cosd(2 * alpha)  # sin(2a), per degree
+    dx[:, 19, 18] = np.pi / 180 * -np.sind(alpha)  # cos(a)
+    dx[:, 20, 18] = np.pi / 180 * np.sind(2 * alpha)  # 1 - cos(a)^2
+    dx[:, 21, 19] = 1 / (3.5 * Re)  # log(Re)
+    dx[:, 22, 20] = 1 / 4.5  # n_crit
+    dx[:, 23, 21] = 1  # xtr_upper
+    dx[:, 24, 22] = 1  # xtr_lower
+
+    def net_derivatives(x: np.ndarray, dx: np.ndarray) -> np.ndarray:
+        """
+        Evaluates the derivatives of the raw network outputs, given the derivatives of its inputs.
+
+        Works in the input and output latent spaces.
+
+        Input `x` shape: (N_cases, N_inputs)
+        Input `dx` shape: (N_cases, N_inputs, N_jac_inputs)
+        Output `dy` shape: (N_cases, N_outputs, N_jac_inputs)
+        """
+        x = np.transpose(x)
+        dx = np.transpose(
+            dx, (1, 0, 2)
+        )  # So that each layer is a single matrix product
+        layer_indices_to_iterate = layer_indices.copy()
+
+        while len(layer_indices_to_iterate) != 0:
+            i = layer_indices_to_iterate.pop(0)
+            w = nn_params[f"net.{i}.weight"]
+            b = nn_params[f"net.{i}.bias"]
+            x = w @ x + np.reshape(b, (-1, 1))
+            dx = np.reshape(
+                w @ np.reshape(dx, (dx.shape[0], -1)),
+                (w.shape[0], N_cases, N_jac_inputs),
+            )
+
+            if (
+                len(layer_indices_to_iterate) != 0
+            ):  # Don't apply the activation function on the last layer
+                sigmoid_x = _sigmoid(x)
+                dx = dx * (sigmoid_x * (1 + x * (1 - sigmoid_x)))[:, :, None]
+                x = np.swish(x)
+        return np.transpose(dx, (1, 0, 2))
+
+    dy = net_derivatives(x, dx)
+    dy[:, 0] = dy[:, 0] - np.einsum(
+        "ni,nik->nk", _squared_mahalanobis_distance_gradient(x), dx
+    ) / (2 * _scaled_input_distribution["N_inputs"])
+
+    ### The flip and unflip are linear, so they apply to the derivatives as they do to the values
+    x_flipped = _flip_inputs(x)
+    dx_flipped = _flip_inputs(dx)
+
+    dy_flipped = net_derivatives(x_flipped, dx_flipped)
+    dy_flipped[:, 0] = dy_flipped[:, 0] - np.einsum(
+        "ni,nik->nk", _squared_mahalanobis_distance_gradient(x_flipped), dx_flipped
+    ) / (2 * _scaled_input_distribution["N_inputs"])
+
+    dy_unflipped = _unflip_outputs(dy_flipped)
+
+    ### Then, average the two, giving the derivatives of the "symmetric" result
+    # The outputs in the output latent space are in the same order as `jacobian_output_names`, so this becomes the
+    # Jacobian once each output's scaling is applied.
+    jacobian = (dy + dy_unflipped) / 2
+
+    ### Apply the derivatives of the output scaling
+    N = Data.N
+
+    def column(key: str) -> np.ndarray:
+        """Gets an output as a column. Shape: (N_cases, 1, 1)"""
+        return np.reshape(aero[key], (-1, 1, 1))
+
+    def columns(key: str) -> np.ndarray:
+        """Gets an output at all N panels on one surface. Shape: (N_cases, N, 1)"""
+        return np.stack([aero[f"{key}_{i}"] for i in range(N)], axis=1)[:, :, None]
+
+    analysis_confidence = column("analysis_confidence")
+    jacobian[:, 0:1] *= analysis_confidence * (1 - analysis_confidence)  # Sigmoid
+    jacobian[:, 1:2] /= 2  # CL
+    jacobian[:, 2:3] *= 2 * column("CD")  # CD
+    jacobian[:, 3:4] /= 20  # CM
+    for i, key in ((4, "Top_Xtr"), (5, "Bot_Xtr")):  # Zero where clipped
+        jacobian[:, i : i + 1] *= (column(key) > 0) & (column(key) < 1)
+
+    Re = np.reshape(Re, (-1, 1, 1))
+    for side, i_theta in (("upper", 6), ("lower", 6 + N * 3)):
+        i_H = i_theta + N
+        i_ue = i_theta + N * 2
+        theta = columns(f"{side}_bl_theta")
+        ue_over_vinf = columns(f"{side}_bl_ue/vinf")
+
+        # theta = (10 ** y - 0.1) / (|ue/vinf| * Re), so d(theta)/dy = ln(10) * 10 ** y / (|ue/vinf| * Re)
+        jacobian[:, i_theta:i_H] = (
+            np.log(10)
+            * (theta + 0.1 / (np.abs(ue_over_vinf) * Re))
+            * jacobian[:, i_theta:i_H]
+            - theta / ue_over_vinf * jacobian[:, i_ue : i_ue + N]
+        )
+        jacobian[:, i_theta:i_H, 19] -= theta[:, :, 0] / Re[:, :, 0]  # Re
+
+        jacobian[:, i_H:i_ue] *= columns(f"{side}_bl_H")  # H = 2.6 * exp(y)
+
+    return aero, jacobian
 
 
 def get_aero_from_airfoil(
