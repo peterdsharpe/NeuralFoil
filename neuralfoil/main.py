@@ -1,78 +1,72 @@
-import json
+from __future__ import annotations
 
-import aerosandbox as asb
-import aerosandbox.numpy as np
-from collections.abc import Iterable
+import re
+from functools import cache, partial
 from pathlib import Path
-from neuralfoil import _core, _spec
-from neuralfoil._basic_data_type import Data
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
-nn_weights_dir = Path(__file__).parent / "nn_weights_and_biases"
+import numpy as np
 
-# These are the x-coordinates on the top and bottom surfaces of the airfoil where detailed boundary layer data is computed.
-# It is made externally-accessible (`nf.bl_x_points`) in case you want to use it dynamically.
-bl_x_points = Data.bl_x_points
+from neuralfoil import _backend_numpy, _core, _spec
+from neuralfoil._artifact import load_model_artifact
+from neuralfoil._compat import AeroResult, current_model_size
 
-### Pre-load parameters with statistics about the training distribution
-# Includes the mean, covariance, and inverse covariance of training data in the input latent space (25-dim)
-_scaled_input_distribution = dict(
-    np.load(nn_weights_dir / "scaled_input_distribution.npz")
-)
+if TYPE_CHECKING:
+    from aerosandbox import Airfoil, KulfanAirfoil
+else:
+    Airfoil = KulfanAirfoil = Any
 
-### For speed, pre-loads the neural network weights and biases
-_nn_parameter_files: Iterable[Path] = nn_weights_dir.glob("nn-*.npz")
-_allowable_model_sizes: set[str] = {
-    # Parses filenames like "nn-large.npz" into "large", "medium", "small", etc.
-    path.stem.removeprefix("nn-")
-    for path in _nn_parameter_files
-}
-_nn_parameters: dict[str, dict[str, np.ndarray]] = {}
-_nn_metadata: dict[str, dict | None] = {}
-for _model_size in _allowable_model_sizes:
-    _params = dict(np.load(nn_weights_dir / f"nn-{_model_size}.npz"))
-    # Release artifacts carry JSON provenance metadata alongside the weights
-    # (written by training/export.py); split it out from the weight arrays.
-    _metadata_raw = _params.pop(_spec.WEIGHTS_METADATA_KEY, None)
-    _nn_metadata[_model_size] = (
-        json.loads(str(_metadata_raw)) if _metadata_raw is not None else None
-    )
-    _nn_parameters[_model_size] = _params
+Array = _backend_numpy.Array
+
+# Ordered from smallest to largest.
+ModelSize = Literal["xsmall", "small", "medium", "large", "xlarge"]
+MODEL_SIZES: tuple[ModelSize, ...] = get_args(ModelSize)
+_DEFAULT_MODEL_SIZE: ModelSize = "large"
+
+_MODEL_DIR = Path(__file__).parent / "models"
+
+# Chordwise locations of the returned boundary-layer profiles.
+bl_x_points = _spec.BL_X_POINTS
+
+
+@cache
+def _load_model(model_size: ModelSize):
+    """Load one model artifact on first use, then retain it for later calls."""
+    return load_model_artifact(_MODEL_DIR / f"nn-{model_size}.npz")
 
 
 def get_aero_from_kulfan_parameters(
     kulfan_parameters: dict[str, float | np.ndarray],
     alpha: float | np.ndarray,
     Re: float | np.ndarray,
+    *,
+    mach: float | np.ndarray = 0.0,
     n_crit: float | np.ndarray = 9.0,
     xtr_upper: float | np.ndarray = 1.0,
     xtr_lower: float | np.ndarray = 1.0,
-    model_size: str = "xlarge",
-) -> dict[str, float | np.ndarray]:
+    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    include_boundary_layer: bool = False,
+) -> dict[str, Array | dict]:
     """
-    Computes aerodynamic coefficients and boundary layer parameters for an aerodynamics case.
+    Predict aerodynamic coefficients and boundary-layer properties from Kulfan parameters.
 
     Args:
+        kulfan_parameters: The Kulfan (CST) parameters for the airfoil, with these keys:
 
-        kulfan_parameters: The Kulfan (CST) parameters for the airfoil. Should be a dictionary with the
-        following keys:
+            - "upper_weights": Eight upper-surface coefficients, from leading to trailing edge.
+            - "lower_weights": Eight lower-surface coefficients, from leading to trailing edge.
+            - "leading_edge_weight": Leading-edge modification weight.
+            - "TE_thickness": Trailing-edge thickness.
 
-            - "lower_weights": np.ndarray of shape (8,) with the weights for the lower CST coefficients.
-            From the leading edge to the trailing edge.
-
-            - "upper_weights": np.ndarray of shape (8,) with the weights for the upper CST coefficients.
-            From the leading edge to the trailing edge.
-
-            - "leading_edge_weight": float with the weight for the leading edge modification.
-
-            - "TE_thickness": float with the trailing edge thickness.
-
-            All can be vectorized by appending a leading dimension to all arrays.
+            Values may be scalars or arrays sharing one case dimension. For vectorized
+            weights, the shape is ``(8, n_cases)``.
 
         alpha: Angle of attack in degrees.
-
         Re: Reynolds number.
-
-        n_crit: Critical amplification factor for natural turbulent transition. Guidelines, from XFoil manual:
+        mach: Freestream Mach number. Subsonic Mach effects are modeled directly by
+            NeuralFoil; it was trained up to Mach 0.7.
+        n_crit: Critical amplification factor for natural turbulent transition.
+            Guidelines from the XFoil manual:
             situation                Ncrit
             -----------------        -----
             sailplane                12-14
@@ -81,183 +75,230 @@ def get_aero_from_kulfan_parameters(
             average wind tunnel        9     <=  standard "e^9 method"
             dirty wind tunnel         4-8
 
-        xtr_upper: Forced transition location on the upper surface, as a fraction of chord (x/c). 1.0
-        allows fully natural transition.
+        xtr_upper: Forced upper-surface transition location as a fraction of chord.
+            A value of 1.0 allows fully natural transition.
+        xtr_lower: Forced lower-surface transition location as a fraction of chord.
+            A value of 1.0 allows fully natural transition.
+        model_size: A member of ``neuralfoil.MODEL_SIZES``. Larger models are slower and more
+            accurate. The default is "large".
+        include_boundary_layer: Whether to also return detailed boundary-layer fields. The
+            default, ``False``, skips the wide output projection, and leaves the other outputs
+            unchanged.
 
-        xtr_lower: Forced transition location on the lower surface, as a fraction of chord (x/c). 1.0
-        allows fully natural transition.
+    The training data covers angles of attack up to about 40 degrees and Mach numbers up to 0.7.
+    Predictions far beyond that are extrapolations and can be wrong by orders of magnitude.
+    "analysis_confidence" is then nearly zero for the angle of attack, but it does not reliably
+    flag the Mach number.
 
-        model_size: The size of the neural network to use. Must be one of:
-            - "xxsmall"
-            - "xsmall"
-            - "small"
-            - "medium"
-            - "large"
-            - "xlarge"
-            - "xxlarge"
-            - "xxxlarge"
-            Results in a speed-accuracy tradeoff. The larger the model, the more accurate the results, but the slower
-            the computation. The default is "xlarge".
+    Returns: The canonical nested NeuralFoil output dictionary:
 
-    Returns: A dictionary with the following keys:
-
-        - "analysis_confidence": Confidence of the neural network in its prediction. A value of 1.0 indicates high
-        confidence, while a value of 0.0 indicates low confidence.
-
+        - "analysis_confidence": Confidence of the neural network in its prediction.
         - "CL": Lift coefficient.
-
         - "CD": Drag coefficient.
-
         - "CM": Moment coefficient.
+        - "transition": A dictionary containing:
 
-        - "Top_Xtr": Transition location on the upper surface, as a fraction of chord (x/c).
+            - "upper": Transition location on the upper surface, as a fraction of chord (x/c).
+            - "lower": Transition location on the lower surface, as a fraction of chord (x/c).
 
-        - "Bot_Xtr": Transition location on the lower surface, as a fraction of chord (x/c).
+        - "boundary_layer": A dictionary with "upper" and "lower" surface dictionaries.
+          Each surface contains:
 
-        - "upper_bl_theta_i": Momentum thickness of the boundary layer at the i-th panel on the upper surface, in chord-normalized length units.
+            - "theta": Momentum thickness at the 32 locations in ``neuralfoil.bl_x_points``,
+              in chord-normalized length units.
+            - "H": Boundary-layer kinematic shape factor at those locations.
+            - "ue_over_vinf": Ratio of edge velocity to freestream velocity at those locations.
 
-        - "upper_bl_H_i": Shape factor of the boundary layer at the i-th panel on the upper surface.
-
-        - "upper_bl_ue/vinf_i": Ratio of the edge velocity to the freestream velocity at the i-th panel on the upper surface.
-
-        - "lower_bl_theta_i": Momentum thickness of the boundary layer at the i-th panel on the lower surface, in chord-normalized length units.
-
-        - "lower_bl_H_i": Shape factor of the boundary layer at the i-th panel on the lower surface.
-
-        - "lower_bl_ue/vinf_i": Ratio of the edge velocity to the freestream velocity at the i-th panel on the lower surface.
-
-        All values are returned as numpy arrays, possibly vectorized if the inputs are vectorized.
+        Scalar leaves have shape ``(n_cases,)`` and boundary-layer leaves have
+        shape ``(n_cases, 32)``. The ``"boundary_layer"`` key is present only if
+        ``include_boundary_layer=True``.
     """
-    ### Validate inputs
-    if model_size not in _allowable_model_sizes:
-        raise ValueError(
-            f"Invalid {model_size=}. Must be one of {_allowable_model_sizes}."
-        )
-    nn_params: dict[str, np.ndarray] = _nn_parameters[model_size]
+    model_size = current_model_size(model_size)
+    if model_size not in MODEL_SIZES:
+        raise ValueError(f"Invalid {model_size=}. Must be one of {MODEL_SIZES}.")
+    model = _load_model(model_size)
 
+    kulfan_parameters = {
+        "upper_weights": _backend_numpy.rows(kulfan_parameters["upper_weights"]),
+        "lower_weights": _backend_numpy.rows(kulfan_parameters["lower_weights"]),
+        "leading_edge_weight": _backend_numpy.asarray(kulfan_parameters["leading_edge_weight"]),
+        "TE_thickness": _backend_numpy.asarray(kulfan_parameters["TE_thickness"]),
+    }
+    alpha, Re, mach, n_crit, xtr_upper, xtr_lower = map(
+        _backend_numpy.asarray, (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
+    )
+
+    expected_weights = _spec.N_WEIGHTS_PER_SIDE
     for key in ("upper_weights", "lower_weights"):
-        n_weights = np.length(kulfan_parameters[key])
-        if n_weights != 8:
+        n_weights = len(kulfan_parameters[key])
+        if n_weights != expected_weights:
             raise ValueError(
-                f"NeuralFoil's neural networks expect exactly 8 CST weights per side, but "
-                f"`kulfan_parameters[{key!r}]` has {n_weights}. If your airfoil is parameterized "
-                f"with a different CST resolution, refit it with 8 weights per side (e.g., via "
-                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side=8)`)."
+                f"NeuralFoil's neural networks expect exactly {expected_weights} CST weights "
+                f"per side, but `kulfan_parameters[{key!r}]` has {n_weights}. If your airfoil "
+                f"is parameterized with a different CST resolution, refit it via "
+                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side={expected_weights})`."
             )
 
-    ### Prepare the inputs for the neural network (see neuralfoil/_spec.py for the latent space definition)
-    input_rows: list[float | np.ndarray] = _core.encode_inputs(
+    input_rows: list[Array | float] = _core.encode_inputs(
         kulfan_parameters=kulfan_parameters,
         alpha=alpha,
         Re=Re,
+        mach=mach,
         n_crit=n_crit,
         xtr_upper=xtr_upper,
         xtr_lower=xtr_lower,
     )
 
-    ### Handle the vectorization, where here we figure out how many cases the user wants to run
-    N_cases = 1  # TODO rework this with np.atleast1d
-    for row in input_rows:
-        if np.length(row) > 1:
-            if N_cases == 1:
-                N_cases = np.length(row)
-            else:
-                if np.length(row) != N_cases:
-                    raise ValueError(
-                        f"The inputs to the neural network must all have the same length. (Conflicting lengths: {N_cases} and {np.length(row)})"
-                    )
-
-    for i, row in enumerate(input_rows):
-        input_rows[i] = np.ones(N_cases) * row
-
-    x = np.stack(input_rows, axis=1)  # shape: (N_cases, N_inputs)
-    ##### Evaluate the neural network
-
-    ### First, determine what the structure of the neural network is (i.e., how many layers it has) by looking at the keys.
-    # These keys come from the dictionary of saved weights/biases for the specified neural network.
-    try:
-        layer_indices: list[int] = sorted(
-            {int(key.split(".")[1]) for key in nn_params.keys()}
-        )
-    except (TypeError, ValueError, IndexError) as e:
+    # Broadcast scalar inputs to the common vector length.
+    lengths = {_backend_numpy.length(row) for row in input_rows}
+    lengths.discard(1)
+    if len(lengths) > 1:
         raise ValueError(
-            f"Got an unexpected neural network file format.\n"
-            f"Dictionary keys should be strings of the form 'net.0.weight', 'net.0.bias', 'net.2.weight', etc.'.\n"
-            f"Instead, got keys of the form {nn_params.keys()}.\n"
-        ) from e
+            f"All neural-network inputs must share one length (or be scalar); "
+            f"got conflicting lengths {sorted(lengths)}."
+        )
+    n_cases = lengths.pop() if lengths else 1
 
-    layer_weights_and_biases = [
-        (nn_params[f"net.{i}.weight"], nn_params[f"net.{i}.bias"])
-        for i in layer_indices
-    ]
+    x = _backend_numpy.stack([np.ones(n_cases) * row for row in input_rows], axis=1)
+    # Symbolic inputs use the backend-independent graph; numeric inputs use its
+    # algebraically equivalent fused NumPy implementation.
+    output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
+    scalar_output = not include_boundary_layer
+    if _backend_numpy._is_casadi_type(x):
+        layers = list(model.layers)
+        output_flip = _spec.OUTPUT_FLIP
+        if scalar_output:
+            output_weight, output_bias = layers[-1]
+            layers[-1] = (
+                output_weight[: _spec.N_SCALAR_OUTPUTS],
+                output_bias[: _spec.N_SCALAR_OUTPUTS],
+            )
+            output_flip = _spec.SCALAR_OUTPUT_FLIP
+        y_fused = _core.evaluate_fused(
+            x,
+            layer_weights_and_biases=layers,
+            input_distribution=model.distribution,
+            output_flip=output_flip,
+        )
+    else:
+        y_fused = _backend_numpy.evaluate_model(x, model, scalar_output=scalar_output)
 
-    ### Evaluate the model.
-    # This implementation (including the structural embedding of the alpha-flip
-    # symmetry) is shared verbatim with the training code; see neuralfoil/_core.py.
-    y_fused = _core.evaluate_fused(
-        x,
-        layer_weights_and_biases=layer_weights_and_biases,
-        input_distribution=_scaled_input_distribution,
+    results = _core.decode_outputs(
+        y_fused,
+        Re,
+        include_boundary_layer=include_boundary_layer,
+        theta_denominator_floor=model.theta_denominator_floor,
+    )
+    tree = _spec.tree_from_key_paths(
+        {
+            field.key_path: _backend_numpy.reshape(
+                _spec.get_key_path(results, field.key_path),
+                (n_cases, *field.shape) if field.shape else -1,
+            )
+            for field in output_fields
+        }
+    )
+    return AeroResult(
+        tree,
+        evaluate_in_full=partial(
+            get_aero_from_kulfan_parameters,
+            kulfan_parameters,
+            alpha=alpha,
+            Re=Re,
+            mach=mach,
+            n_crit=n_crit,
+            xtr_upper=xtr_upper,
+            xtr_lower=xtr_lower,
+            model_size=model_size,
+            include_boundary_layer=True,
+        ),
     )
 
-    ### Decode the outputs back into user-facing quantities
-    results = _core.decode_outputs(y_fused, Re)
-    return {key: np.reshape(value, -1) for key, value in results.items()}
+
+def _find_airfoil(name: str) -> Airfoil:
+    """Look up a NACA 4-digit or UIUC database airfoil, such as "NACA 4412", "E387" or "clarky"."""
+    from aerosandbox import Airfoil
+    from aerosandbox.geometry.airfoil.airfoil_families import (
+        get_NACA_coordinates,
+        get_UIUC_coordinates,
+    )
+
+    compact_name = name.lower().replace(" ", "")
+    if Path(name).name != name or compact_name.endswith(".dat"):
+        raise ValueError(f"{name!r} is a file path: use get_aero_from_dat_file().")
+    if re.fullmatch(r"naca\d{4}", compact_name):
+        return Airfoil(name=name, coordinates=get_NACA_coordinates(name=compact_name))
+    for spelling in (name, compact_name):
+        try:
+            return Airfoil(name=name, coordinates=get_UIUC_coordinates(name=spelling))
+        except (OSError, ValueError):
+            continue
+    raise ValueError(
+        f"No airfoil is named {name!r}: it is neither a NACA 4-digit airfoil nor in the UIUC airfoil "
+        "database. Use get_aero_from_dat_file() or get_aero_from_coordinates() for its coordinates."
+    )
 
 
 def get_aero_from_airfoil(
-    airfoil: asb.Airfoil | asb.KulfanAirfoil,
+    airfoil: str | Airfoil | KulfanAirfoil,
     alpha: float | np.ndarray,
     Re: float | np.ndarray,
+    *,
+    mach: float | np.ndarray = 0.0,
     n_crit: float | np.ndarray = 9.0,
     xtr_upper: float | np.ndarray = 1.0,
     xtr_lower: float | np.ndarray = 1.0,
-    model_size: str = "xlarge",
-) -> dict[str, float | np.ndarray]:
+    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    include_boundary_layer: bool = False,
+) -> dict[str, Array | dict]:
     """
-    Computes aerodynamic coefficients and boundary layer parameters for an aerodynamics case.
-
-    Geometry is defined by an Airfoil object. Essentially, this function is a higher level of abstraction
-    around `get_aero_from_kulfan_parameters()`.
+    Predict aerodynamics for an airfoil name, or an AeroSandbox Airfoil or KulfanAirfoil.
 
     Args:
-        airfoil: An Airfoil or KulfanAirfoil object using AeroSandbox.
+        airfoil: The geometry to analyze. A name can be any NACA 4-digit airfoil, such as
+            "naca4412", or any airfoil in the UIUC database, such as "e387".
 
-        For other arguments, see `get_aero_from_kulfan_parameters()`.
+        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
-    Returns: A dictionary with outputs. See `get_aero_from_kulfan_parameters()` for details.
-
+    Returns: See ``get_aero_from_kulfan_parameters()``.
     """
 
-    ### Normalize the inputs and evaluate
+    if isinstance(airfoil, str):
+        airfoil = _find_airfoil(airfoil)
+    alpha, Re = _backend_numpy.asarray(alpha), _backend_numpy.asarray(Re)
     normalization_outputs = airfoil.normalize(return_dict=True)
     normalized_airfoil = normalization_outputs["airfoil"].to_kulfan_airfoil(
-        n_weights_per_side=8,
-        normalize_coordinates=False,  # No need to redo this
+        n_weights_per_side=_spec.N_WEIGHTS_PER_SIDE,
+        normalize_coordinates=False,
     )
-    delta_alpha = normalization_outputs["rotation_angle"]  # degrees
+    delta_alpha = normalization_outputs["rotation_angle"]
     x_translation_LE = normalization_outputs["x_translation"]
     y_translation_LE = normalization_outputs["y_translation"]
     scale = normalization_outputs["scale_factor"]
 
-    x_translation_qc = (
-        -x_translation_LE + 0.25 * (1.0 / scale * np.cosd(delta_alpha)) - 0.25
-    )
-    y_translation_qc = -y_translation_LE + 0.25 * (1.0 / scale * np.sind(-delta_alpha))
+    # Quarter-chord point relative to (0.25, 0) of the given geometry, in chords.
+    x_translation_qc = 0.25 * _backend_numpy.cosd(delta_alpha) - scale * (x_translation_LE + 0.25)
+    y_translation_qc = 0.25 * _backend_numpy.sind(-delta_alpha) - scale * y_translation_LE
 
     raw_aero = get_aero_from_kulfan_parameters(
         kulfan_parameters=normalized_airfoil.kulfan_parameters,
         alpha=alpha + delta_alpha,
         Re=Re / scale,
+        mach=mach,
         n_crit=n_crit,
         xtr_upper=xtr_upper,
         xtr_lower=xtr_lower,
-        model_size=model_size,
+        model_size=current_model_size(model_size),
+        include_boundary_layer=include_boundary_layer,
     )
 
-    ### Correct the force vectors and lift-induced moment from translation
-    extra_CM = -raw_aero["CL"] * x_translation_qc + raw_aero["CD"] * y_translation_qc
-    raw_aero["CM"] = raw_aero["CM"] + extra_CM
+    # Move the moment reference to (0.25, 0), with the force in the axes of the given geometry.
+    cos_alpha, sin_alpha = _backend_numpy.cosd(alpha), _backend_numpy.sind(alpha)
+    normal_force = raw_aero["CL"] * cos_alpha + raw_aero["CD"] * sin_alpha
+    axial_force = raw_aero["CD"] * cos_alpha - raw_aero["CL"] * sin_alpha
+    raw_aero["CM"] = (
+        raw_aero["CM"] - normal_force * x_translation_qc + axial_force * y_translation_qc
+    )
 
     return raw_aero
 
@@ -266,36 +307,37 @@ def get_aero_from_coordinates(
     coordinates: np.ndarray,
     alpha: float | np.ndarray,
     Re: float | np.ndarray,
+    *,
+    mach: float | np.ndarray = 0.0,
     n_crit: float | np.ndarray = 9.0,
     xtr_upper: float | np.ndarray = 1.0,
     xtr_lower: float | np.ndarray = 1.0,
-    model_size: str = "xlarge",
-) -> dict[str, float | np.ndarray]:
+    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    include_boundary_layer: bool = False,
+) -> dict[str, Array | dict]:
     """
-    Computes aerodynamic coefficients and boundary layer parameters for an aerodynamics case.
-
-    Geometry is defined by a set of (x, y) coordinates. Essentially, this function is a higher level of
-    abstraction around `get_aero_from_kulfan_parameters()`.
+    Predict aerodynamics from Selig-ordered airfoil coordinates.
 
     Args:
+        coordinates: An array with shape ``(n_points, 2)``, beginning at the upper
+            trailing edge and ending at the lower trailing edge.
 
-        coordinates: A numpy array of shape (N_points, 2) with the x and y coordinates of the airfoil.
-        Should be ordered in standard Selig format (i.e., starting from the upper-surface trailing edge,
-        going around the airfoil in a counterclockwise direction, ending at the lower-surface trailing edge).
+        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
-        For other arguments, see `get_aero_from_kulfan_parameters()`.
-
-    Returns: A dictionary with outputs. See `get_aero_from_kulfan_parameters()` for details.
-
+    Returns: See ``get_aero_from_kulfan_parameters()``.
     """
+    from aerosandbox import Airfoil
+
     return get_aero_from_airfoil(
-        airfoil=asb.Airfoil(coordinates=coordinates),
+        airfoil=Airfoil(coordinates=coordinates),
         alpha=alpha,
         Re=Re,
+        mach=mach,
         n_crit=n_crit,
         xtr_upper=xtr_upper,
         xtr_lower=xtr_lower,
-        model_size=model_size,
+        model_size=current_model_size(model_size),
+        include_boundary_layer=include_boundary_layer,
     )
 
 
@@ -303,104 +345,36 @@ def get_aero_from_dat_file(
     filename: str | Path,
     alpha: float | np.ndarray,
     Re: float | np.ndarray,
+    *,
+    mach: float | np.ndarray = 0.0,
     n_crit: float | np.ndarray = 9.0,
     xtr_upper: float | np.ndarray = 1.0,
     xtr_lower: float | np.ndarray = 1.0,
-    model_size: str = "xlarge",
-) -> dict[str, float | np.ndarray]:
+    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    include_boundary_layer: bool = False,
+) -> dict[str, Array | dict]:
     """
-    Computes aerodynamic coefficients and boundary layer parameters for an aerodynamics case.
-
-    Geometry is defined by a set of (x, y) coordinates in a .dat file. Essentially, this function is a
-    higher level of abstraction around `get_aero_from_kulfan_parameters()`.
+    Predict aerodynamics from a standard Selig ``.dat`` file.
 
     Args:
+        filename: Path to the airfoil file.
 
-        filename: A string with the path to the standard Selig-formatted .dat file defining an airfoil shape.
+        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
-        For other arguments, see `get_aero_from_kulfan_parameters()`.
-
-    Returns: A dictionary with outputs. See `get_aero_from_kulfan_parameters()` for details.
-
+    Returns: See ``get_aero_from_kulfan_parameters()``.
     """
-    with open(filename, "r") as f:
-        raw_text = f.readlines()
-
     from aerosandbox.geometry.airfoil.airfoil_families import (
         get_coordinates_from_raw_dat,
     )
 
     return get_aero_from_coordinates(
-        coordinates=get_coordinates_from_raw_dat(raw_text=raw_text),
+        coordinates=get_coordinates_from_raw_dat(raw_text=Path(filename).read_text().splitlines()),
         alpha=alpha,
         Re=Re,
+        mach=mach,
         n_crit=n_crit,
         xtr_upper=xtr_upper,
         xtr_lower=xtr_lower,
-        model_size=model_size,
+        model_size=current_model_size(model_size),
+        include_boundary_layer=include_boundary_layer,
     )
-
-
-if __name__ == "__main__":
-    airfoil = asb.Airfoil("dae11").repanel().normalize()
-    # airfoil = asb.Airfoil("naca0050")
-    # airfoil = asb.Airfoil("naca0012").add_control_surface(10, hinge_point_x=0.5)
-
-    alpha = np.linspace(-5, 15, 50)
-    Re = 1e6
-
-    aero = get_aero_from_airfoil(airfoil, 3, Re, model_size="xxxlarge")
-
-    aeros = {}
-
-    model_sizes = ["xxxlarge"]
-
-    for model_size in model_sizes:
-        aeros[f"NF-{model_size}"] = get_aero_from_airfoil(
-            airfoil=airfoil, alpha=alpha, Re=Re, model_size=model_size
-        )
-
-    if True:
-        aeros["XFoil"] = asb.XFoil(
-            airfoil=airfoil, Re=Re, max_iter=20, xfoil_repanel=True
-        ).alpha(alpha)
-
-    import matplotlib.pyplot as plt
-    import aerosandbox.tools.pretty_plots as p
-
-    fig, ax = plt.subplots(2, 2, figsize=(10, 8))
-    for label, aero in aeros.items():
-        if "xfoil" in label.lower():
-            a = aero["alpha"]
-            kwargs = dict(color="k")
-        else:
-            a = alpha
-            kwargs = dict(
-                alpha=0.6,
-            )
-
-        ax[0, 0].plot(a, aero["CL"], **kwargs)
-        ax[0, 1].plot(a, aero["CD"], label=label, **kwargs)
-        ax[1, 0].plot(a, aero["CM"], **kwargs)
-        ax[1, 1].plot(aero["CD"], aero["CL"], **kwargs)
-    plt.sca(ax[0, 1])
-    plt.legend()
-    ax[0, 0].set_xlabel("$\\alpha$")
-    ax[0, 0].set_ylabel("$C_L$")
-
-    ax[0, 1].set_xlabel("$\\alpha$")
-    ax[0, 1].set_ylabel("$C_D$")
-    ax[0, 1].set_ylim(bottom=0)
-
-    ax[1, 0].set_xlabel("$\\alpha$")
-    ax[1, 0].set_ylabel("$C_M$")
-
-    ax[1, 1].set_xlabel("$C_D$")
-    ax[1, 1].set_ylabel("$C_L$")
-    ax[1, 1].set_xlim(left=0)
-
-    from aerosandbox.tools.string_formatting import eng_string
-
-    plt.suptitle(f'"{airfoil.name}" Airfoil at $Re_c = \\mathrm{{{eng_string(Re)}}}$')
-
-    p.show_plot()

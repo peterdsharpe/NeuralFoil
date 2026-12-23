@@ -1,10 +1,33 @@
+"""
+C_L-C_D polar comparison of NeuralFoil vs. XFoil on an out-of-sample airfoil.
+
+By default, NeuralFoil is drawn as one line per model size ("medium" and
+"xlarge"). Pass --color-by-confidence to instead draw a single model size
+("xlarge") colored by its analysis-confidence output, with a colorbar.
+"""
+
+import argparse
+from pathlib import Path
+
 import aerosandbox as asb
 import aerosandbox.numpy as np
+import aerosandbox.tools.pretty_plots as p
+import matplotlib.pyplot as plt
 from aerosandbox.tools.string_formatting import eng_string
-from neuralfoil import get_aero_from_airfoil
-from pathlib import Path
 from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.lines import Line2D
 from tqdm import tqdm
+
+from neuralfoil import get_aero_from_airfoil
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument(
+    "--color-by-confidence",
+    action="store_true",
+    help="Color the NeuralFoil polar by analysis confidence (single model size) instead of "
+    "drawing one line per model size.",
+)
+args = parser.parse_args()
 
 af = asb.Airfoil(
     name="HALE_03", coordinates=Path(__file__).parent / "assets" / "hale_03mod.dat"
@@ -21,15 +44,19 @@ aeros["xfoil"] = [
         airfoil=af,
         Re=Re,
         timeout=30,
-        # xfoil_repanel=False,
         max_iter=100,
     ).alpha(alphas_xfoil)
     for Re in tqdm(Re_values_to_test, desc="XFoil")
 ]
 
-nf_model_sizes = ["medium", "xxxlarge"]
-nf_linestyles = ["--", "-"]
-xfoil_linestyle = "k:"
+# Confidence mode shows a single model size (colored by confidence); the
+# default shows one line per size.
+if args.color_by_confidence:
+    nf_model_sizes = ["xlarge"]
+    nf_linestyles = ["-"]
+else:
+    nf_model_sizes = ["medium", "xlarge"]
+    nf_linestyles = ["--", "-"]
 
 for model_size in nf_model_sizes:
     aeros[model_size] = [
@@ -37,44 +64,61 @@ for model_size in nf_model_sizes:
         for Re in tqdm(Re_values_to_test, desc=f"NeuralFoil {model_size}")
     ]
 
-import matplotlib.pyplot as plt
-import aerosandbox.tools.pretty_plots as p
-
 fig, ax = plt.subplots(figsize=(7, 5))
+fig.subplots_adjust(left=0.14, right=0.91, bottom=0.18, top=0.84)
 plt.xscale("log")
 
 cmap = LinearSegmentedColormap.from_list(
     "custom_cmap",
-    colors=[
-        p.adjust_lightness(c, 0.8) for c in ["orange", "darkseagreen", "dodgerblue"]
-    ],
+    colors=[p.adjust_lightness(c, 0.8) for c in ["orange", "darkseagreen", "dodgerblue"]],
 )
 colors = cmap(np.linspace(0, 1, len(Re_values_to_test)))
 transparency = 0.7
 
+confidence_sm = None  # matplotlib ScalarMappable, captured for the colorbar in confidence mode
+
 for i, (Re, color) in enumerate(zip(Re_values_to_test, colors)):
+    if args.color_by_confidence:
+        for model_size, linestyle in zip(nf_model_sizes, nf_linestyles):
+            nf_aero = aeros[model_size][i]
+            lines, confidence_sm, cbar = p.plot_color_by_value(
+                nf_aero["CD"],
+                nf_aero["CL"],
+                c=nf_aero["analysis_confidence"],
+                clim=(0.8, 1),
+                cmap=LinearSegmentedColormap.from_list(
+                    "custom_cmap",
+                    colors=[
+                        p.adjust_lightness("orange", 1.2),
+                        p.adjust_lightness("darkseagreen", 0.9),
+                        p.adjust_lightness("dodgerblue", 0.6),
+                    ],
+                ),
+                alpha=transparency,
+                zorder=6,
+            )
+        xfoil_color = "k"
+        annotate_color = "k"
+    else:
+        for model_size, linestyle in zip(nf_model_sizes, nf_linestyles):
+            nf_aero = aeros[model_size][i]
+            plt.plot(
+                nf_aero["CD"],
+                nf_aero["CL"],
+                linestyle,
+                zorder=4,
+                color=color,
+                alpha=transparency,
+            )
+        xfoil_color = p.adjust_lightness(color, 0.4)
+        annotate_color = p.adjust_lightness(color, 0.8)
 
-    nf_line2ds = []
-
-    for model_size, linestyle in zip(nf_model_sizes, nf_linestyles):
-        nf_aero = aeros[model_size][i]
-        (nf_line2d,) = plt.plot(
-            nf_aero["CD"],
-            nf_aero["CL"],
-            linestyle,
-            zorder=4,
-            color=color,
-            alpha=transparency,
-        )
-        nf_line2ds.append(nf_line2d)
-
-    (xfoil_line2d,) = plt.plot(
+    plt.plot(
         aeros["xfoil"][i]["CD"],
         aeros["xfoil"][i]["CL"],
         linestyle=(0, (1, 1.5)),
         linewidth=2.2,
-        # ".", markeredgewidth=0, markersize=4, alpha=0.8,
-        color=p.adjust_lightness(color, 0.4),
+        color=xfoil_color,
         zorder=5,
     )
 
@@ -84,11 +128,14 @@ for i, (Re, color) in enumerate(zip(Re_values_to_test, colors)):
     plt.annotate(
         f" ${{\\rm Re}} = \\mathrm{{{eng_string(Re)}}}$",
         xy=(annotate_x, annotate_y),
-        color=p.adjust_lightness(color, 0.8),
-        ha="left",
+        color=annotate_color,
+        ha="right" if args.color_by_confidence and i == 0 else "left",
         va="center",
         fontsize=10,
     )
+
+if args.color_by_confidence:
+    plt.colorbar(confidence_sm, ax=plt.gca(), label="Analysis Confidence", pad=0.063)
 
 plt.annotate(
     text="Note the log-scale on $C_D$, which is unconventional - this\nis used to keep $C_D$ readable given the wide range.",
@@ -100,14 +147,11 @@ plt.annotate(
     alpha=0.5,
 )
 
-from matplotlib.lines import Line2D
-
 legend_handles = [
     Line2D(
         [],
         [],
         color="k",
-        # linestyle=xfoil_line2d.get_linestyle(),
         linestyle=(0, (1, 1.5)),
         linewidth=2.2,
         label="XFoil (ground truth)",
@@ -124,9 +168,7 @@ for h in legend_handles:
 plt.legend(
     handles=legend_handles,
     title="Analysis Method",
-    # loc=(0.8, 0.15),
     loc="lower left",
-    # bbox_to_anchor=(0.5, 0., 0.5, 0.5),
     fontsize=11,
     labelspacing=0.3,
     columnspacing=1.5,
@@ -154,71 +196,31 @@ afax.annotate(
 afax.grid(False)
 afax.set_xticks([])
 afax.set_yticks([])
-# afax.axis('off')
 afax.set_facecolor((1, 1, 1, 0.5))
 afax.set_xlim(-0.05, 1.05)
 afax.set_ylim(-0.05, 0.28)
 afax.set_aspect("equal", adjustable="box")
 
-plt.suptitle("Comparison of $C_L$-$C_D$ Polar for NeuralFoil vs. XFoil", fontsize=16)
+plt.suptitle(
+    "Comparison of $C_L$-$C_D$ Polar for NeuralFoil vs. XFoil",
+    fontsize=16,
+    y=0.94,
+)
 plt.title(f"On {af.name} Airfoil (out-of-sample)", fontsize=12, alpha=0.7)
 
 plt.xlabel("Drag Coefficient $C_D$")
 plt.ylabel("Lift Coefficient $C_L$")
 
+savefig = (
+    "neuralfoil_point_comparison_with_analysis_confidence.svg"
+    if args.color_by_confidence
+    else "neuralfoil_point_comparison.svg"
+)
 p.show_plot(
     None,
     legend=False,
-    savefig="neuralfoil_point_comparison.svg",
+    savefig=savefig,
     savefig_transparent=False,
     rotate_axis_labels=False,
+    tight_layout=False,
 )
-
-# p.plot_color_by_value(
-#     nf_aero_xl["CD"],
-#     nf_aero_xl["CL"],
-#     c=nf_aero_xl["analysis_confidence"],
-#     clim=(0.8, 1),
-#     colorbar=Re == Re_values_to_test[-1],
-#     colorbar_label="Analysis Confidence" if Re == Re_values_to_test[-1] else None,
-#     cmap="turbo_r",
-#     # "--",
-#     # color=color,
-#     zorder=4,
-# )
-
-# plt.plot(
-#     nf_aero_xl["CD"],
-#     nf_aero_xl["CL"],
-#     "--",
-#     color=color, alpha=transparency
-# )
-
-# nf_aero_m = get_aero_from_airfoil(
-#     airfoil=af,
-#     alpha=alphas_nf,
-#     Re=Re,
-#     model_size="medium"
-# )
-#
-# plt.plot(
-#     nf_aero_m["CD"],
-#     nf_aero_m["CL"],
-#     ":",
-#     color=color, alpha=transparency
-# )
-
-# xfoil_aero = asb.XFoil(
-#     airfoil=af,
-#     Re=Re,
-#     timeout=30,
-#     max_iter=100,
-# ).alpha(alpha=alphas_xfoil, start_at=5)
-#
-# plt.plot(
-#     xfoil_aero["CD"],
-#     xfoil_aero["CL"],
-#     "--",
-#     color="k", alpha=0.4
-# )
-# xfoil_aero = nf_aero

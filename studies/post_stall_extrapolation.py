@@ -17,10 +17,11 @@ xf_aero = asb.XFoil(
     timeout=60,
 ).alpha(alpha_xf)
 
+# AeroSandbox adds the post-stall model.
 nf_aero = af.get_aero_from_neuralfoil(
     alpha=alpha_nf,
     Re=Re,
-    model_size="xxxlarge",
+    model_size="xlarge",
 )
 
 naca_data_folder = Path(__file__).parent / "poststall"

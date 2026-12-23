@@ -1,258 +1,257 @@
-"""
-Backend-agnostic implementation of the NeuralFoil model core.
+"""Array-library-independent model encoding, evaluation, fusion, and decoding.
 
-This module is the single implementation of the model mathematics - input
-encoding, the MLP forward pass, the alpha-flip symmetry fusion (including the
-Mahalanobis analysis-confidence correction), and output decoding. All
-quantities and layouts are defined by `neuralfoil._spec`.
-
-Every function takes an array-namespace argument `backend`, so the exact same
-code serves:
-
-- inference on NumPy arrays and CasADi symbolics
-  (``backend=neuralfoil._backend_numpy``, the default, which dispatches via
-  aerosandbox.numpy), and
-- training on PyTorch tensors (``backend=neuralfoil._backend_torch``),
-  where autograd flows through untouched.
-
-The backend must provide numpy-style: transpose, reshape, concatenate, clip,
-exp, log, log10, abs, sum, sind, cosd, swish, and a ``constant(value, like)`` hook
-that converts a NumPy constant to the backend's array type (identity for
-NumPy/CasADi; dtype/device-matching tensor for torch). Arithmetic operators
-(including ``@`` and ``**``) are assumed to work natively on backend arrays.
+Physical fields and latent layouts come from :mod:`neuralfoil._spec`; callers
+supply the small set of array operations used here.
 """
 
-import aerosandbox.numpy as _asb_numpy
+from collections.abc import Iterable, Iterator
+from typing import Any, TypeAlias, TypeVar
 
 from neuralfoil import _backend_numpy as _numpy_backend
 from neuralfoil import _spec
 
-# Small epsilon used to clip sigmoid inputs to suppress overflow; a dynamic
-# way to avoid explicitly referring to float bit-widths. (Note: computed for
-# float64; the sigmoid is only used at inference-time decoding, not training.)
-_eps: float = 10 / _asb_numpy.finfo(_asb_numpy.array(1.0).dtype).max
-_ln_eps: float = float(_asb_numpy.log(_eps))
+# NumPy, CasADi, and PyTorch arrays have no useful common static base type.
+Array: TypeAlias = Any
 
 
-def sigmoid(x, backend=_numpy_backend):
-    x = backend.clip(x, _ln_eps, -_ln_eps)  # Clip to suppress overflow
-    return 1 / (1 + backend.exp(-x))
+def layer_sizes(n_residual_blocks: int, width: int) -> tuple[int, ...]:
+    """Sizes of every neuron layer, from model inputs through outputs."""
+    return (_spec.N_INPUTS, *([width] * (2 * n_residual_blocks + 1)), _spec.N_OUTPUTS)
+
+
+_LayerT = TypeVar("_LayerT")
+
+
+def residual_blocks(layers: Iterable[_LayerT]) -> Iterator[tuple[_LayerT, _LayerT]]:
+    """Pair the width-to-width layers between the input and output projections."""
+    hidden_layers = list(layers)[1:-1]
+    if len(hidden_layers) % 2:
+        raise ValueError("A residual network needs pairs of width-to-width layers.")
+    return zip(hidden_layers[::2], hidden_layers[1::2], strict=True)
+
+
+def sigmoid(x: Array, backend=_numpy_backend) -> Array:
+    """Evaluate the logistic function in its overflow-free form."""
+    return 0.5 * (1 + backend.tanh(x / 2))
 
 
 def encode_inputs(
-    kulfan_parameters,
-    alpha,
-    Re,
-    n_crit,
-    xtr_upper,
-    xtr_lower,
+    kulfan_parameters: dict[str, Array],
+    alpha: Array | float,
+    Re: Array | float,
+    mach: Array | float,
+    n_crit: Array | float,
+    xtr_upper: Array | float,
+    xtr_lower: Array | float,
     backend=_numpy_backend,
-) -> list:
+) -> list[Array | float]:
     """
-    Transforms user-facing inputs into the rows of the input latent space, in
-    `_spec.INPUT_COLUMNS` order. Rows are returned unstacked (each row is a
-    scalar or a vector of case values), since vectorization/broadcasting
-    policy is the caller's concern.
+    Transform physical inputs into the schema-ordered input latent columns.
+
+    Columns are returned unstacked (each is a scalar or vector of case values),
+    since vectorization/broadcasting policy is the caller's concern.
     """
-    return [
-        *[kulfan_parameters["upper_weights"][i] for i in range(8)],
-        *[kulfan_parameters["lower_weights"][i] for i in range(8)],
-        kulfan_parameters["leading_edge_weight"],
-        kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE,
-        backend.sind(2 * alpha),
-        backend.cosd(alpha),
-        1 - backend.cosd(alpha) ** 2,
-        (backend.log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,
-        # No mach input in this architecture generation
-        (n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,
-        xtr_upper,
-        xtr_lower,
-    ]
+    return _spec.pack_columns(
+        _spec.SCHEMA.inputs,
+        {
+            ("kulfan_parameters", "upper_weights"): tuple(
+                kulfan_parameters["upper_weights"][i] for i in range(_spec.N_WEIGHTS_PER_SIDE)
+            ),
+            ("kulfan_parameters", "lower_weights"): tuple(
+                kulfan_parameters["lower_weights"][i] for i in range(_spec.N_WEIGHTS_PER_SIDE)
+            ),
+            ("kulfan_parameters", "leading_edge_weight"): (
+                kulfan_parameters["leading_edge_weight"],
+            ),
+            ("kulfan_parameters", "TE_thickness"): (
+                kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE,
+            ),
+            ("alpha",): (
+                backend.sind(2 * alpha),
+                backend.cosd(alpha),
+                1 - backend.cosd(alpha) ** 2,
+            ),
+            ("Re",): ((backend.log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
+            ("mach",): (mach,),
+            ("n_crit",): ((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,),
+            ("xtr_upper",): (xtr_upper,),
+            ("xtr_lower",): (xtr_lower,),
+        },
+    )
 
 
-def encode_outputs(outputs, Re, backend=_numpy_backend) -> dict:
-    """
-    The inverse of `decode_outputs`: transforms user-facing output quantities
-    into output latent columns. Used to prepare training targets, so that the
-    target scaling and the inference decoding can never drift apart.
-
-    Args:
-        outputs: A mapping from user-facing output names (the
-            `Data.get_vector_output_column_names()` keys) to columns of
-            values. A polars DataFrame of raw training data works directly.
-        Re: Reynolds number column (needed to form the latent
-            momentum-thickness Reynolds number).
-
-    Returns: dict of latent columns, keyed and ordered per `_spec.OUTPUT_COLUMNS`.
-    """
-    latent = {
-        # For training data, this is the binary XFoil-convergence label; the
-        # network's corresponding logit output is trained against it with a
-        # binary-cross-entropy-with-logits loss.
-        "analysis_confidence": outputs["analysis_confidence"],
-        "CL": outputs["CL"] * _spec.CL_SCALE,
-        "ln_CD": backend.log(outputs["CD"]) / _spec.LN_CD_SCALE + _spec.LN_CD_SHIFT,
-        "CM": outputs["CM"] * _spec.CM_SCALE,
-        "Top_Xtr": outputs["Top_Xtr"],
-        "Bot_Xtr": outputs["Bot_Xtr"],
+def encode_outputs(outputs, Re: Array | float, backend=_numpy_backend) -> list[Array]:
+    """Transform canonical physical outputs into schema-ordered latent columns."""
+    latent: dict[_spec.KeyPath, tuple[Array, ...]] = {
+        # For XFoil training data, this is the binary convergence label. A NaN
+        # marks synthetic data with no convergence label and is masked by the
+        # training loss.
+        ("analysis_confidence",): (outputs["analysis_confidence"],),
+        ("CL",): (outputs["CL"] * _spec.CL_SCALE,),
+        ("CD",): (backend.log(outputs["CD"]) / _spec.LN_CD_SCALE + _spec.LN_CD_SHIFT,),
+        ("CM",): (outputs["CM"] * _spec.CM_SCALE,),
+        ("transition", "upper"): (outputs["transition"]["upper"],),
+        ("transition", "lower"): (outputs["transition"]["lower"],),
     }
-    for side in ["upper", "lower"]:
-        for i in range(_spec.N):
-            latent[f"{side}_bl_ret_{i}"] = backend.log10(
-                backend.abs(outputs[f"{side}_bl_ue/vinf_{i}"])
-                * outputs[f"{side}_bl_theta_{i}"]
-                * Re
-                + _spec.RET_OFFSET
+    Re_column = backend.add_feature_axis(Re)
+    for side in ("upper", "lower"):
+        boundary_layer = outputs["boundary_layer"][side]
+        ue_over_vinf = boundary_layer["ue_over_vinf"]
+        # Each boundary-layer profile is one (*batch, N_BL_POINTS) array here,
+        # unstacked below into the per-station latent columns.
+        profiles = {
+            # Momentum thickness is carried as a momentum-thickness Reynolds number.
+            "theta": backend.log10(
+                backend.abs(ue_over_vinf) * boundary_layer["theta"] * Re_column + _spec.RET_OFFSET
+            ),
+            "H": backend.log(boundary_layer["H"] / _spec.H_REF),
+            "ue_over_vinf": ue_over_vinf,
+        }
+        for quantity, profile in profiles.items():
+            latent[("boundary_layer", side, quantity)] = tuple(
+                backend.feature_item(profile, i) for i in range(_spec.N_BL_POINTS)
             )
-            latent[f"{side}_bl_H_{i}"] = backend.log(
-                outputs[f"{side}_bl_H_{i}"] / _spec.H_REF
-            )
-            latent[f"{side}_bl_ue/vinf_{i}"] = outputs[f"{side}_bl_ue/vinf_{i}"]
 
-    return {name: latent[name] for name in _spec.OUTPUT_NAMES}
+    return _spec.pack_columns(_spec.SCHEMA.outputs, latent)
 
 
-def net_forward(x, layer_weights_and_biases: list, backend=_numpy_backend):
-    """
-    Evaluates the raw MLP (taking in scaled inputs and returning scaled
-    outputs). Works entirely in the input and output latent spaces.
-
-    Args:
-        x: Input latent array, shape (N_cases, N_inputs).
-        layer_weights_and_biases: An ordered list of (weight, bias) pairs,
-            one per linear layer.
-
-    Returns: Output latent array, shape (N_cases, N_outputs).
-    """
-    x = backend.transpose(x)
-    n_layers = len(layer_weights_and_biases)
-    for i, (w, b) in enumerate(layer_weights_and_biases):
-        x = w @ x + backend.reshape(b, (-1, 1))
-        if i != n_layers - 1:  # Don't apply the activation on the last layer
-            x = backend.swish(x)
-    return backend.transpose(x)
+def net_forward(
+    x: Array, layer_weights_and_biases: list[tuple[Array, Array]], backend=_numpy_backend
+) -> Array:
+    """Evaluate the residual MLP over the last axis of ``x``."""
+    input_weight, input_bias = layer_weights_and_biases[0]
+    x = backend.squareplus(backend.linear(x, input_weight, input_bias))
+    for block_index, ((first_weight, first_bias), (second_weight, second_bias)) in enumerate(
+        residual_blocks(layer_weights_and_biases)
+    ):
+        # The first block reuses the activation applied to the input projection.
+        branch_input = x if block_index == 0 else backend.squareplus(x)
+        branch = backend.linear(branch_input, first_weight, first_bias)
+        branch = backend.linear(backend.squareplus(branch), second_weight, second_bias)
+        x = x + branch
+    output_weight, output_bias = layer_weights_and_biases[-1]
+    return backend.linear(x, output_weight, output_bias)
 
 
-def squared_mahalanobis_distance(x, input_distribution: dict, backend=_numpy_backend):
-    """
-    Computes the squared Mahalanobis distance of query points from the
-    training data distribution, in the input latent space.
-
-    Args:
-        x: Query points, shape (N_cases, N_inputs).
-        input_distribution: dict with "mean_inputs_scaled" (N_inputs,) and
-            "inv_cov_inputs_scaled" (N_inputs, N_inputs), as arrays of the
-            backend's type.
-
-    Returns: Squared Mahalanobis distances, shape (N_cases,).
-    """
-    mean = backend.reshape(input_distribution["mean_inputs_scaled"], (1, -1))
-    x_minus_mean = backend.transpose(backend.transpose(x) - backend.transpose(mean))
-    return backend.sum(
-        x_minus_mean @ input_distribution["inv_cov_inputs_scaled"] * x_minus_mean,
-        axis=1,
+def squared_mahalanobis_distance(
+    x: Array, input_distribution: dict[str, Array], backend=_numpy_backend
+) -> Array:
+    """Compute squared Mahalanobis distance in the input latent space."""
+    return backend.squared_mahalanobis_distance(
+        x=x,
+        mean=input_distribution["mean_inputs_scaled"],
+        whitener=input_distribution["input_whitener_scaled"],
     )
 
 
-def _with_confidence_correction(y, x, input_distribution, backend):
-    """
-    Subtracts the squared-Mahalanobis-distance term from the analysis
-    confidence logit (column 0 of the output latent space). This is baked into
-    training as well as inference, to ensure the network asymptotes to zero
-    analysis confidence far away from the training data.
-    """
-    correction = squared_mahalanobis_distance(x, input_distribution, backend) / (
-        2 * _spec.N_INPUTS
-    )
-    return backend.concatenate(
-        [y[:, 0:1] - backend.reshape(correction, (-1, 1)), y[:, 1:]],
-        axis=1,
+def _with_confidence_correction(
+    y: Array, x: Array, x_flipped: Array, input_distribution: dict[str, Array], backend
+) -> Array:
+    """Reduce confidence for inputs far from the training distribution."""
+    if "confidence_mean_inputs_scaled" in input_distribution:
+        correction = (
+            backend.squared_mahalanobis_distance(
+                x=x,
+                mean=input_distribution["confidence_mean_inputs_scaled"],
+                whitener=input_distribution["confidence_input_whitener_scaled"],
+            )
+            + input_distribution["confidence_distance_offset"]
+        ) / (2 * _spec.N_INPUTS)
+    else:
+        correction = (
+            squared_mahalanobis_distance(x, input_distribution, backend)
+            + squared_mahalanobis_distance(x_flipped, input_distribution, backend)
+        ) / (4 * _spec.N_INPUTS)
+    confidence = _spec.OUTPUT_SLICES[("analysis_confidence",)]
+    return backend.concatenate_features(
+        [
+            backend.feature_slice(y, 0, confidence.start),
+            backend.feature_slice(y, confidence.start, confidence.stop)
+            - backend.add_feature_axis(correction),
+            backend.feature_slice(y, confidence.stop),
+        ]
     )
 
 
 def evaluate_fused(
-    x,
-    layer_weights_and_biases: list,
-    input_distribution: dict,
+    x: Array,
+    layer_weights_and_biases: list[tuple[Array, Array]],
+    input_distribution: dict[str, Array],
     backend=_numpy_backend,
-):
-    """
-    The full latent-space model evaluation, shared verbatim between training
-    and inference: evaluates the network on both the query point and its
-    alpha-flipped image, un-flips the latter, and averages the two. This
-    structurally embeds the alpha-flip symmetry of airfoil physics.
+    output_flip: _spec.LatentFlip = _spec.OUTPUT_FLIP,
+) -> Array:
+    """Evaluate and average the original and alpha-flipped latent inputs."""
+    x_flipped = backend.flip_features(x, _spec.INPUT_FLIP)
 
-    Returns the fused output latent array, shape (N_cases, N_outputs), with
-    transition locations clipped to [0, 1] and the Mahalanobis correction
-    applied to the analysis-confidence logit (column 0). The logit is NOT
-    passed through a sigmoid here, so that training can use a
-    binary-cross-entropy-with-logits loss; inference applies the sigmoid
-    during decoding.
-    """
-    P_in = backend.constant(_spec.INPUT_FLIP_MATRIX, like=x)
-    P_out = backend.constant(_spec.OUTPUT_FLIP_MATRIX, like=x)
-
-    ### Evaluate the network normally
-    y = net_forward(x, layer_weights_and_biases, backend)
-    y = _with_confidence_correction(y, x, input_distribution, backend)
-
-    ### Then, evaluate it on the alpha-flipped inputs, and un-flip the result
-    x_flipped = x @ P_in
-    y_flipped = net_forward(x_flipped, layer_weights_and_biases, backend)
-    y_flipped = _with_confidence_correction(
-        y_flipped, x_flipped, input_distribution, backend
+    y_branches = net_forward(
+        backend.stack_symmetry_branches(x, x_flipped),
+        layer_weights_and_biases,
+        backend,
     )
-    y_unflipped = y_flipped @ P_out
+    y, y_flipped = backend.unstack_symmetry_branches(y_branches)
+    y_unflipped = backend.flip_features(y_flipped, output_flip)
 
-    ### Average the two evaluations to get the symmetric result
     y_fused = (y + y_unflipped) / 2
+    y_fused = _with_confidence_correction(y_fused, x, x_flipped, input_distribution, backend)
 
-    ### Clip transition locations to their physical range
-    return backend.concatenate(
+    # Both transition fields are adjacent in the latent layout.
+    transition_start = _spec.OUTPUT_SLICES[("transition", "upper")].start
+    transition_stop = _spec.OUTPUT_SLICES[("transition", "lower")].stop
+    return backend.concatenate_features(
         [
-            y_fused[:, 0:4],
-            backend.clip(y_fused[:, 4:5], 0, 1),  # Top_Xtr
-            backend.clip(y_fused[:, 5:6], 0, 1),  # Bot_Xtr
-            y_fused[:, 6:],
-        ],
-        axis=1,
+            backend.feature_slice(y_fused, 0, transition_start),
+            backend.clip(backend.feature_slice(y_fused, transition_start, transition_stop), 0, 1),
+            backend.feature_slice(y_fused, transition_stop),
+        ]
     )
 
 
-def decode_outputs(y_fused, Re, backend=_numpy_backend) -> dict:
+def decode_outputs(
+    y_fused: Array,
+    Re: Array | float,
+    backend=_numpy_backend,
+    include_boundary_layer: bool = True,
+    theta_denominator_floor: float = 0.0,
+) -> dict[str, Array]:
     """
-    Transforms the fused output latent array into a dictionary of user-facing
-    outputs (`Data.get_vector_output_column_names()` keys). `Re` is needed to
-    reconstruct the boundary layer momentum thickness from the latent
-    momentum-thickness Reynolds number.
+    Transform a fused latent output array into the canonical physical output tree.
+
+    ``Re`` is needed to reconstruct boundary-layer momentum thickness.
     """
-    N = _spec.N
+    slices = _spec.OUTPUT_SLICES
 
-    upper_bl_ue_over_vinf = y_fused[:, 6 + N * 2 : 6 + N * 3]
-    lower_bl_ue_over_vinf = y_fused[:, 6 + N * 5 : 6 + N * 6]
+    def scalar(key_path: _spec.KeyPath) -> Array:
+        return backend.feature_item(y_fused, slices[key_path].start)
 
-    Re_column = backend.reshape(Re, (-1, 1))
-    upper_theta = ((10 ** y_fused[:, 6 : 6 + N]) - _spec.RET_OFFSET) / (
-        backend.abs(upper_bl_ue_over_vinf) * Re_column
-    )
-    upper_H = _spec.H_REF * backend.exp(y_fused[:, 6 + N : 6 + N * 2])
+    def vector(key_path: _spec.KeyPath) -> Array:
+        field_slice = slices[key_path]
+        return backend.feature_slice(y_fused, field_slice.start, field_slice.stop)
 
-    lower_theta = ((10 ** y_fused[:, 6 + N * 3 : 6 + N * 4]) - _spec.RET_OFFSET) / (
-        backend.abs(lower_bl_ue_over_vinf) * Re_column
-    )
-    lower_H = _spec.H_REF * backend.exp(y_fused[:, 6 + N * 4 : 6 + N * 5])
-
-    return {
-        "analysis_confidence": sigmoid(y_fused[:, 0], backend),
-        "CL": y_fused[:, 1] / _spec.CL_SCALE,
-        "CD": backend.exp((y_fused[:, 2] - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
-        "CM": y_fused[:, 3] / _spec.CM_SCALE,
-        "Top_Xtr": y_fused[:, 4],
-        "Bot_Xtr": y_fused[:, 5],
-        **{f"upper_bl_theta_{i}": upper_theta[:, i] for i in range(N)},
-        **{f"upper_bl_H_{i}": upper_H[:, i] for i in range(N)},
-        **{f"upper_bl_ue/vinf_{i}": upper_bl_ue_over_vinf[:, i] for i in range(N)},
-        **{f"lower_bl_theta_{i}": lower_theta[:, i] for i in range(N)},
-        **{f"lower_bl_H_{i}": lower_H[:, i] for i in range(N)},
-        **{f"lower_bl_ue/vinf_{i}": lower_bl_ue_over_vinf[:, i] for i in range(N)},
+    values: dict[_spec.KeyPath, Array] = {
+        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)), backend),
+        ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
+        ("CD",): backend.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
+        ("CM",): scalar(("CM",)) / _spec.CM_SCALE,
+        ("transition", "upper"): scalar(("transition", "upper")),
+        ("transition", "lower"): scalar(("transition", "lower")),
     }
+    if not include_boundary_layer:
+        return _spec.tree_from_key_paths(values)
+
+    Re_column = backend.add_feature_axis(Re)
+    for side in ("upper", "lower"):
+        theta_path = ("boundary_layer", side, "theta")
+        H_path = ("boundary_layer", side, "H")
+        ue_path = ("boundary_layer", side, "ue_over_vinf")
+        ue_over_vinf = vector(ue_path)
+        if theta_denominator_floor:
+            theta_denominator = backend.sqrt(ue_over_vinf**2 + theta_denominator_floor**2)
+        else:
+            theta_denominator = backend.abs(ue_over_vinf)
+        values[theta_path] = ((10 ** vector(theta_path)) - _spec.RET_OFFSET) / (
+            theta_denominator * Re_column
+        )
+        values[H_path] = _spec.H_REF * backend.exp(vector(H_path))
+        values[ue_path] = ue_over_vinf
+
+    return _spec.tree_from_key_paths(values)

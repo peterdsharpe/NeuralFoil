@@ -23,18 +23,9 @@ def make_airfoil(max_thickness, max_camber):
 
 
 ### Make a contour plot
-# model_size = "xxsmall"
+# model_size = "xsmall"
 
-for model_size in [
-    "xxsmall",
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-    "xlarge",
-    "xxlarge",
-    "xxxlarge",
-]:
+for model_size in nf.MODEL_SIZES:
 
     t, c = (np.linspace(-0, 1, 200) * 0.3, np.linspace(0, 1, 200) * 0.3)
     T, C = np.meshgrid(t, c)
@@ -59,9 +50,6 @@ for model_size in [
     )
 
     fig, ax = plt.subplots()
-
-    def inv_sigmoid(x: float | np.ndarray) -> float | np.ndarray:
-        return np.log(x / (1 - x))
 
     p.contour(
         T,

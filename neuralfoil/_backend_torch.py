@@ -1,74 +1,101 @@
-"""
-PyTorch binding of the minimal array-namespace protocol used by
-`neuralfoil._core`.
+"""PyTorch implementation of the array operations used by :mod:`neuralfoil._core`.
 
-This module is only imported by the training code (and cross-backend tests);
-nothing in the inference path imports it, so NeuralFoil keeps its
-zero-torch-dependency guarantee. Autograd flows through all of these ops.
+Public inference never imports this optional backend.
 """
 
 import torch
 
-
-def transpose(x):
-    return x.T  # The core only transposes 2D arrays
+from neuralfoil import _spec
 
 
-def reshape(x, shape):
-    return torch.reshape(x, shape)
+def linear(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor) -> torch.Tensor:
+    """Applies a linear layer over the last axis, preserving all leading axes."""
+    return torch.nn.functional.linear(x, weight, bias)
 
 
-def concatenate(arrays, axis=0):
-    return torch.cat(arrays, dim=axis)
+def feature_slice(x: torch.Tensor, start: int, stop: int | None = None) -> torch.Tensor:
+    return x[..., start:stop]
 
 
-def clip(x, lower, upper):
+def feature_item(x: torch.Tensor, index: int) -> torch.Tensor:
+    return x[..., index]
+
+
+def concatenate_features(arrays: list[torch.Tensor]) -> torch.Tensor:
+    return torch.cat(arrays, dim=-1)
+
+
+def add_feature_axis(x: torch.Tensor) -> torch.Tensor:
+    return x.unsqueeze(-1)
+
+
+def stack_symmetry_branches(x: torch.Tensor, x_flipped: torch.Tensor) -> torch.Tensor:
+    return torch.stack((x, x_flipped), dim=-2)
+
+
+def unstack_symmetry_branches(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    return x[..., 0, :], x[..., 1, :]
+
+
+def clip(x: torch.Tensor, lower: float, upper: float) -> torch.Tensor:
     return torch.clamp(x, lower, upper)
 
 
-def exp(x):
+def exp(x: torch.Tensor) -> torch.Tensor:
     return torch.exp(x)
 
 
-def log(x):
+def log(x: torch.Tensor) -> torch.Tensor:
     return torch.log(x)
 
 
-def log10(x):
+def log10(x: torch.Tensor) -> torch.Tensor:
     return torch.log10(x)
 
 
-def abs(x):
+def sqrt(x: torch.Tensor) -> torch.Tensor:
+    return torch.sqrt(x)
+
+
+def abs(x: torch.Tensor) -> torch.Tensor:
     return torch.abs(x)
 
 
-def sum(x, axis=None):
-    return torch.sum(x, dim=axis)
-
-
-def sind(x):
+def sind(x: torch.Tensor) -> torch.Tensor:
     return torch.sin(torch.deg2rad(x))
 
 
-def cosd(x):
+def cosd(x: torch.Tensor) -> torch.Tensor:
     return torch.cos(torch.deg2rad(x))
 
 
-def swish(x):
-    return torch.nn.functional.silu(x)
+def tanh(x: torch.Tensor) -> torch.Tensor:
+    return torch.tanh(x)
 
 
-# The flip matrices are fixed module-level constants, so cache their tensor
-# conversions per (array, dtype, device) rather than re-copying (potentially
-# host-to-device) on every forward pass.
-_constant_cache: dict = {}
+def squareplus(x: torch.Tensor) -> torch.Tensor:
+    """Evaluate Squareplus with ``b=1``, stably on the negative branch."""
+    root = torch.sqrt(1 + x.square())
+    negative_denominator = root - torch.clamp_max(x, 0)
+    return torch.where(x >= 0, 0.5 * (x + root), 0.5 / negative_denominator)
 
 
-def constant(value, like):
-    """Converts a NumPy constant to a tensor matching `like`'s dtype and device."""
-    key = (id(value), like.dtype, like.device)
-    if key not in _constant_cache:
-        _constant_cache[key] = torch.as_tensor(
-            value, dtype=like.dtype, device=like.device
+def flip_features(x: torch.Tensor, flip: _spec.LatentFlip) -> torch.Tensor:
+    """Apply an exact signed permutation over the last axis."""
+    indices = torch.as_tensor(flip.indices, device=x.device)
+    signs = torch.as_tensor(flip.signs, dtype=x.dtype, device=x.device)
+    return x[..., indices] * signs
+
+
+def squared_mahalanobis_distance(
+    x: torch.Tensor, mean: torch.Tensor, whitener: torch.Tensor
+) -> torch.Tensor:
+    """Compute the whitened confidence distance outside mixed-precision autocast."""
+    work_dtype = torch.float64 if x.dtype == torch.float64 else torch.float32
+    with torch.autocast(device_type=x.device.type, enabled=False):
+        centered = x.to(work_dtype) - mean.to(device=x.device, dtype=work_dtype)
+        transformed = torch.nn.functional.linear(
+            centered,
+            whitener.to(device=x.device, dtype=work_dtype),
         )
-    return _constant_cache[key]
+        return torch.sum(transformed.square(), dim=-1)

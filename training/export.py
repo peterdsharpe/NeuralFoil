@@ -1,29 +1,5 @@
-"""
-Exports a training checkpoint to a NeuralFoil release artifact.
+"""Export resumable Torch checkpoints as small NumPy inference artifacts."""
 
-A checkpoint (.pth, torch.save format) is resumable training state: model
-weights plus optimizer moments. A release artifact (.npz) is what ships in
-the package: just the model weights, framework-neutral and loadable with
-NumPy alone, plus embedded JSON provenance metadata (source checkpoint, git
-SHA, architecture, timestamp).
-
-Checkpoints are local/ephemeral and gitignored; only exported artifacts are
-committed (in neuralfoil/nn_weights_and_biases/). train.py exports an
-artifact next to its checkpoint after every epoch, so a current artifact
-always exists without manual conversion; promoting one into the package is
-the explicit release step:
-
-    uv run python training/export.py nn-xxxlarge.pth --install
-
-After installing new weights, regenerate the golden test fixtures (the
-change in shipped behavior is intentional, so re-pin it):
-
-    uv run python tests/fixtures/generate.py
-"""
-
-import datetime
-import json
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -31,91 +7,63 @@ import numpy as np
 import torch
 import tyro
 
-from neuralfoil import _spec
+from neuralfoil import MODEL_SIZES
+from neuralfoil._artifact import ARTIFACT_FORMAT_VERSION
 
-PACKAGE_WEIGHTS_DIR = Path(__file__).parent.parent / "neuralfoil" / "nn_weights_and_biases"
-
-
-def _git_sha() -> str:
-    try:
-        return subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, text=True
-        ).strip()
-    except Exception:
-        return "unknown"
+PACKAGE_MODEL_DIR = Path(__file__).parent.parent / "neuralfoil" / "models"
 
 
 def export_checkpoint(
-    checkpoint_path: Path,
-    output_path: Path,
-    extra_metadata: dict | None = None,
-) -> dict:
-    """
-    Converts a training checkpoint into a release artifact at `output_path`.
-
-    Returns the embedded metadata dict.
-    """
+    checkpoint_path: Path, output_path: Path, *, theta_denominator_floor: float
+) -> None:
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
-    state_dict = checkpoint["model_state_dict"]
+    state = checkpoint["model_state_dict"]
+    layer_indices = sorted(int(key.split(".")[1]) for key in state if key.endswith(".weight"))
+    if layer_indices != list(range(len(layer_indices))):
+        raise ValueError(f"Checkpoint has non-contiguous layer indices: {layer_indices}")
 
-    arrays = {key: value.cpu().numpy() for key, value in state_dict.items()}
-    for key in arrays:
-        if not (key.startswith("net.") and key.endswith((".weight", ".bias"))):
-            raise ValueError(
-                f"Unexpected key {key!r} in checkpoint model_state_dict; "
-                f"expected only 'net.{{i}}.weight'/'net.{{i}}.bias' keys."
-            )
-
-    metadata = {
-        "format_version": 1,
-        "generated_by": "training/export.py",
-        "source_checkpoint": checkpoint_path.name,
-        "git_sha": _git_sha(),
-        "export_timestamp_utc": datetime.datetime.now(datetime.UTC).isoformat(
-            timespec="seconds"
-        ),
-        "n_inputs": _spec.N_INPUTS,
-        "n_outputs": _spec.N_OUTPUTS,
-        "layer_shapes": {
-            key: list(value.shape) for key, value in arrays.items() if "weight" in key
-        },
-        **(extra_metadata or {}),
+    arrays = {
+        **{f"weight_{i}": state[f"net.{i}.weight"].cpu().numpy() for i in layer_indices},
+        **{f"bias_{i}": state[f"net.{i}.bias"].cpu().numpy() for i in layer_indices},
+        "mean_inputs_scaled": checkpoint["mean_inputs_scaled"].cpu().numpy(),
+        "input_whitener_scaled": checkpoint["input_whitener_scaled"].cpu().numpy(),
+        "format_version": np.asarray(ARTIFACT_FORMAT_VERSION),
+        "theta_denominator_floor": np.asarray(theta_denominator_floor),
     }
-
-    np.savez_compressed(
-        output_path,
-        **arrays,
-        **{_spec.WEIGHTS_METADATA_KEY: np.array(json.dumps(metadata))},
-    )
-    return metadata
+    np.savez(output_path, **arrays)
 
 
 @dataclass
 class Config:
+    theta_denominator_floor: float
+    """Regularizes the momentum thickness where the edge velocity crosses zero. The packaged
+    models use 0.15 (xsmall, small), 0.05 (medium), and 0.03 (large, xlarge)."""
+
     checkpoints: tyro.conf.Positional[list[Path]] = field(default_factory=list)
-    """Checkpoint files to export (default: all nn-*.pth in this directory)."""
+    """Checkpoints to export; by default, every nn-*.pth beside this script."""
 
     install: bool = False
-    """Write artifacts into the package weights directory instead of next to each checkpoint."""
+    """Export into the package. Each checkpoint must be named nn-<model size>.pth."""
 
-    note: str | None = None
-    """Free-text provenance note to embed in the artifact metadata."""
+
+def main(config: Config) -> None:
+    checkpoints = config.checkpoints or sorted(Path(__file__).parent.glob("nn-*.pth"))
+    if not checkpoints:
+        raise SystemExit("No checkpoints given and no nn-*.pth files found here.")
+    if config.install:
+        installable = {f"nn-{size}" for size in MODEL_SIZES}
+        if unknown := [path.name for path in checkpoints if path.stem not in installable]:
+            raise SystemExit(f"--install needs names like nn-<size>.pth, not {unknown}.")
+    for checkpoint_path in checkpoints:
+        output_dir = PACKAGE_MODEL_DIR if config.install else checkpoint_path.parent
+        output_path = output_dir / checkpoint_path.with_suffix(".npz").name
+        export_checkpoint(
+            checkpoint_path,
+            output_path,
+            theta_denominator_floor=config.theta_denominator_floor,
+        )
+        print(f"{checkpoint_path} -> {output_path}")
 
 
 if __name__ == "__main__":
-    args = tyro.cli(Config, description=__doc__)
-
-    checkpoints = args.checkpoints or sorted(Path(__file__).parent.glob("nn-*.pth"))
-    if not checkpoints:
-        raise SystemExit("No checkpoints given and no nn-*.pth files found here.")
-
-    for checkpoint_path in checkpoints:
-        output_dir = PACKAGE_WEIGHTS_DIR if args.install else checkpoint_path.parent
-        output_path = output_dir / checkpoint_path.with_suffix(".npz").name
-        metadata = export_checkpoint(
-            checkpoint_path,
-            output_path,
-            extra_metadata={"note": args.note} if args.note else None,
-        )
-        print(f"{checkpoint_path} -> {output_path}")
-        print(f"  {json.dumps(metadata, indent=2)[:300]}...")
+    main(tyro.cli(Config, description=__doc__))

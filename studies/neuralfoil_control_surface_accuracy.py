@@ -1,6 +1,7 @@
 import aerosandbox as asb
 import aerosandbox.numpy as np
 import matplotlib.pyplot as plt
+import neuralfoil as nf
 import aerosandbox.tools.pretty_plots as p
 from tqdm import tqdm
 
@@ -19,12 +20,11 @@ xf_aeros = [
 ]
 nf_deflections = np.linspace(*deflection_range, 61)
 nf_aeros = [
-    af.add_control_surface(
-        deflection=d, hinge_point_x=hinge_point_x
-    ).get_aero_from_neuralfoil(
+    nf.get_aero_from_airfoil(
+        airfoil=af.add_control_surface(deflection=d, hinge_point_x=hinge_point_x),
         alpha=0,
         Re=Re,
-        model_size="xxxlarge",
+        model_size="xlarge",
     )
     for d in tqdm(nf_deflections)
 ]

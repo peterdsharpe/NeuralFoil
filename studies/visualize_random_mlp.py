@@ -28,14 +28,12 @@ b = [np.random.randn(n_hidden_units) for _ in range(n_hidden_layers)] + [
 def net(x):
     for i in range(n_hidden_layers + 1):
         x = W[i] @ x + b[i][:, None]
-        print("dense")
         if i < n_hidden_layers:
             # x = np.tanh(x)
             # print("tanh")
             # x = np.softplus(x)
             # print("softplus")
             x = np.swish(x)
-            print("swish")
             # x = np.maximum(0, x)
             # print("relu")
 

@@ -1,22 +1,26 @@
+from importlib.metadata import PackageNotFoundError, version
+
 from neuralfoil.main import (
-    get_aero_from_kulfan_parameters,
+    MODEL_SIZES,
+    ModelSize,
+    bl_x_points,
     get_aero_from_airfoil,
     get_aero_from_coordinates,
     get_aero_from_dat_file,
-    bl_x_points,
+    get_aero_from_kulfan_parameters,
 )
 
 __all__ = [
-    "get_aero_from_kulfan_parameters",
+    "MODEL_SIZES",
+    "ModelSize",
+    "bl_x_points",
     "get_aero_from_airfoil",
     "get_aero_from_coordinates",
     "get_aero_from_dat_file",
-    "bl_x_points",
+    "get_aero_from_kulfan_parameters",
 ]
 
 try:
-    from importlib.metadata import version
-
     __version__ = version("NeuralFoil")
-except Exception:
+except PackageNotFoundError:
     __version__ = "unknown"

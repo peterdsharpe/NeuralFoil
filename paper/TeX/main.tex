@@ -243,7 +243,7 @@ To quantify this loss of accuracy, Figure \ref{fig:control_surface_accuracy} sho
 
 \begin{figure}[H]
     \centering
-    \includesvg[width=\textwidth]{../../studies/control_surface_accuracy.svg}        \caption{Accuracy of NeuralFoil on an airfoil with large control surface deflections. Here, we show aerodynamics results from both NeuralFoil and XFoil. All runs are on a NACA0012 airfoil at $\Rey_c = 10^6$ and $\alpha = 0\degree$, with varying control surface deflections on a trailing-edge flap hinged at $x/c=0.70$.}
+    \includesvg[width=\textwidth]{figures/control_surface_accuracy.svg}        \caption{Accuracy of NeuralFoil on an airfoil with large control surface deflections. Here, we show aerodynamics results from both NeuralFoil and XFoil. All runs are on a NACA0012 airfoil at $\Rey_c = 10^6$ and $\alpha = 0\degree$, with varying control surface deflections on a trailing-edge flap hinged at $x/c=0.70$.}
     \label{fig:control_surface_accuracy}
 \end{figure}
 
@@ -348,12 +348,12 @@ The boundary layer outputs in Equation \ref{eq:decoding} are computed at 64 loca
     \centering
     \begin{subfigure}[t]{0.49\textwidth}
         \centering
-        \includesvg[width=\textwidth]{../../training/optimal_sensor_placement/optimal_sensors_theta.svg}
+        \includesvg[width=\textwidth]{figures/optimal_sensors_theta.svg}
         \caption{Optimal sensor placement for minimum-error $\theta(s)$ reconstruction.}
     \end{subfigure}
     \begin{subfigure}[t]{0.49\textwidth}
         \centering
-        \includesvg[width=\textwidth]{../../training/optimal_sensor_placement/optimal_sensors_H.svg}
+        \includesvg[width=\textwidth]{figures/optimal_sensors_H.svg}
         \caption{Optimal sensor placement for minimum-error $H(s)$ reconstruction.}
     \end{subfigure}
     \caption{Results from a compressed sensing study to determine optimal discrete locations to track boundary layer data for minimal reconstruction error.}
@@ -404,7 +404,7 @@ Based on the analysis confidence of this learned model, NeuralFoil fuses its att
 
 \begin{figure}[H]
     \centering
-    \includesvg{../../studies/post_stall_extrapolation.svg}
+    \includesvg{figures/post_stall_extrapolation.svg}
     \caption{Illustration of the performance of NeuralFoil in massively-separated flow conditions. NACA0012 airfoil at $\Rey_c=1.8\times 10^6$. Experimental data reproduced from Langley wind tunnel data in NACA TN 3361 \cite{critzosAerodynamicCharacteristicsNACA1955}. NeuralFoil computes post-stall lift and drag quite accurately; moment computation is somewhat less accurate.}
     \label{fig:post_stall_extrapolation}
 \end{figure}
@@ -527,7 +527,7 @@ Qualitatively, NeuralFoil tracks XFoil very closely across a wide range of angle
 
 \begin{figure}[h]
     \centering
-    \includesvg[width=\textwidth]{../../benchmarking/neuralfoil_point_comparison.svg}
+    \includesvg[width=\textwidth]{figures/neuralfoil_point_comparison.svg}
     \caption{Generalization performance of NeuralFoil, assessed by sample validation with repsect to XFoil on an out-of-distribution airfoil. Each colored line represents an analysis at a different Reynolds number. Results are for incompressible, viscous flow with $\Ncr=9$ and natural transition. Solid lines represent NeuralFoil (``NF'') analyses, which are given for two models with different accuracy-speed tradeoffs. The dotted line represents XFoil results at the respective Reynolds number. Agreement with XFoil is almost exact for the ``xxxlarge'' model, across a broad range of angles of attack and Reynolds numbers.}
     \label{fig:clcd_polar}
 \end{figure}
@@ -547,7 +547,7 @@ As discussed in Section \ref{sec:uq}, NeuralFoil self-reports an analysis confid
 
 \begin{figure}[H]
     \centering
-    \includesvg[width=\textwidth]{../../benchmarking/neuralfoil_point_comparison_with_analysis_confidence.svg}
+    \includesvg[width=\textwidth]{figures/neuralfoil_point_comparison_with_analysis_confidence.svg}
     \caption{Demonstration of NeuralFoil's self-reported ``analysis confidence'' metric, shown in an identical analysis setup as Figure \ref{fig:clcd_polar}. In this figure, color represents the value of the analysis confidence metric, which varies throughout the input space.}
     \label{fig:clcd_polar_with_uq}
 \end{figure}
@@ -606,7 +606,7 @@ As shown in Figure \ref{fig:accuracy_speed}, all of NeuralFoil's model sizes giv
 
 \begin{figure}[H]
     \centering
-    \includesvg{../../studies/speed_vs_xfoil_at_constant_accuracy/speed_vs_accuracy_tradeoff.svg}
+    \includesvg{figures/speed_vs_accuracy_tradeoff.svg}
     \caption{Comparison of runtime speed for NeuralFoil and XFoil, while controlling for accuracy. Evaluated on a varied database of NACA airfoils, with ground truth from XFoil at its highest allowable resolution. XFoil runs are varying resolution; NeuralFoil runs are varying model sizes. Speeds are measured on an AMD Ryzen 7 5800H laptop CPU.}
     \label{fig:accuracy_speed}
 \end{figure}

@@ -6,6 +6,8 @@ import pandas as pd
 from pathlib import Path
 from typing import Any
 
+from neuralfoil import MODEL_SIZES
+
 data = Path(__file__).parent / "data"
 
 # Load reference data
@@ -22,38 +24,14 @@ nf_data = {}
 for file in data.glob("nf_*.csv"):
     model_size = file.stem.split("_")[1]
     nf_data[model_size] = pd.read_csv(file)
-nf_data = {  # Sorts the dictionary
-    k: nf_data[k]
-    for k in [
-        "xxsmall",
-        "xsmall",
-        "small",
-        "medium",
-        "large",
-        "xlarge",
-        "xxlarge",
-        "xxxlarge",
-    ]
-}
+nf_data = {k: nf_data[k] for k in MODEL_SIZES}  # Sorts the dictionary
 
 # Load Vectorized NeuralFoil data
 vect_nf_data = {}
 for file in data.glob("vect_nf_*.csv"):
     model_size = file.stem.split("_")[2]
     vect_nf_data[model_size] = pd.read_csv(file)
-vect_nf_data = {  # Sorts the dictionary
-    k: vect_nf_data[k]
-    for k in [
-        "xxsmall",
-        "xsmall",
-        "small",
-        "medium",
-        "large",
-        "xlarge",
-        "xxlarge",
-        "xxxlarge",
-    ]
-}
+vect_nf_data = {k: vect_nf_data[k] for k in MODEL_SIZES}  # Sorts the dictionary
 
 
 def parse_data_time_and_error(data: pd.DataFrame) -> tuple[float, float]:
@@ -130,27 +108,27 @@ anno(
     va="top",
 )
 anno(
-    text='"xxxlarge"',
+    text='"xlarge"',
     xy=nf_line.get_xydata()[-1],
     xytext=(-10, -15),
     va="top",
     ha="right",
 )
 anno(
-    text='"xxsmall"',
+    text='"xsmall"',
     xy=nf_line.get_xydata()[0],
-    xytext=(0, -20),
-    va="top",
+    xytext=(0, 20),
+    va="bottom",
 )
 anno(
-    text='"xxxlarge"',
+    text='"xlarge"',
     xy=vect_nf_line.get_xydata()[-1],
     xytext=(-10, -15),
     va="top",
     ha="right",
 )
 anno(
-    text='"xxsmall"',
+    text='"xsmall"',
     xy=vect_nf_line.get_xydata()[0],
     xytext=(0, 20),
     va="bottom",

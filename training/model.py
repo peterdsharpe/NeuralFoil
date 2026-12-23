@@ -1,24 +1,33 @@
-"""
-The PyTorch training-side wrapper around NeuralFoil's model core.
+"""Expose NeuralFoil's model core as a PyTorch module."""
 
-The model mathematics (MLP forward, alpha-flip symmetry fusion, Mahalanobis
-confidence correction) live in neuralfoil/_core.py and are shared verbatim
-with inference; this module only registers the parameters with torch and
-binds the core to the torch backend. If you change the model, change the
-core - both training and inference will follow.
-"""
+from itertools import pairwise
 
 import torch
 
-from neuralfoil import _backend_torch, _core, _spec
+from neuralfoil import _backend_torch, _core
+
+
+def _whitener_from_covariance(covariance: torch.Tensor) -> torch.Tensor:
+    """Compute a float64 whitening transform from a covariance matrix."""
+    covariance = covariance.double()
+    covariance = (covariance + covariance.T) / 2
+    covariance_cholesky = torch.linalg.cholesky(covariance)
+    return torch.linalg.solve_triangular(
+        covariance_cholesky,
+        torch.eye(covariance.shape[0], dtype=covariance.dtype, device=covariance.device),
+        upper=False,
+    )
 
 
 class Net(torch.nn.Module):
+    mean_inputs_scaled: torch.Tensor
+    input_whitener_scaled: torch.Tensor
+
     def __init__(
         self,
         mean_inputs_scaled: torch.Tensor,
         cov_inputs_scaled: torch.Tensor,
-        n_hidden_layers: int,
+        n_residual_blocks: int,
         width: int,
     ):
         """
@@ -27,48 +36,36 @@ class Net(torch.nn.Module):
                 space, shape (N_INPUTS,).
             cov_inputs_scaled: Covariance of the training data in the input
                 latent space, shape (N_INPUTS, N_INPUTS).
-            n_hidden_layers: Number of width-to-width hidden blocks. The total
-                number of hidden neuron layers is n_hidden_layers + 1 (due to
-                the input-to-width layer).
+            n_residual_blocks: Number of two-layer residual blocks.
             width: Neurons per hidden layer.
         """
         super().__init__()
 
         layers = [
-            torch.nn.Linear(_spec.N_INPUTS, width),
-            torch.nn.SiLU(),
+            torch.nn.Linear(n_inputs, n_outputs)
+            for n_inputs, n_outputs in pairwise(_core.layer_sizes(n_residual_blocks, width))
         ]
-        for _ in range(n_hidden_layers):
-            layers += [
-                torch.nn.Linear(width, width),
-                torch.nn.SiLU(),
-            ]
-        layers += [
-            torch.nn.Linear(width, _spec.N_OUTPUTS),
-        ]
-        self.net = torch.nn.Sequential(*layers)
+        # Each residual block starts as the identity.
+        for _, second_layer in _core.residual_blocks(layers):
+            torch.nn.init.zeros_(second_layer.weight)
+            torch.nn.init.zeros_(second_layer.bias)
+        self.net = torch.nn.ModuleList(layers)
 
-        # Registered as non-persistent buffers: they move with .to(device),
-        # but stay out of the state_dict, so checkpoints contain only the
-        # "net.*" parameter keys (and older checkpoints load cleanly).
+        # Checkpoints store these separately from the model parameters.
+        self.register_buffer("mean_inputs_scaled", mean_inputs_scaled, persistent=False)
         self.register_buffer(
-            "mean_inputs_scaled", mean_inputs_scaled, persistent=False
-        )
-        self.register_buffer(
-            "inv_cov_inputs_scaled", torch.inverse(cov_inputs_scaled), persistent=False
+            "input_whitener_scaled",
+            _whitener_from_covariance(cov_inputs_scaled),
+            persistent=False,
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         return _core.evaluate_fused(
             x,
-            layer_weights_and_biases=[
-                (module.weight, module.bias)
-                for module in self.net
-                if isinstance(module, torch.nn.Linear)
-            ],
+            layer_weights_and_biases=[(layer.weight, layer.bias) for layer in self.net],
             input_distribution={
                 "mean_inputs_scaled": self.mean_inputs_scaled,
-                "inv_cov_inputs_scaled": self.inv_cov_inputs_scaled,
+                "input_whitener_scaled": self.input_whitener_scaled,
             },
             backend=_backend_torch,
         )

@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "NeuralFoil"
-version = "0.3.3"
+version = "0.4.0"
 description = "NeuralFoil is an airfoil aerodynamics analysis tool using physics-informed machine learning, in pure Python/NumPy."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [
     { name = "Peter Sharpe", email = "pds@mit.edu" }
@@ -38,23 +38,24 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Physics",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 
 dependencies = [
     "numpy>=1.26",
-    # 4.2.7 is the first AeroSandbox release compatible with NeuralFoil 0.3.x
-    # (earlier releases pin neuralfoil<0.3.0). Capped below the next minor
-    # because the two packages co-evolve; see AeroSandbox's mirrored cap.
-    "aerosandbox>=4.2.7,<4.3.0",
+    # AeroSandbox caps its NeuralFoil version. A cap here as well would leave no installable pair
+    # until both projects had released again.
+    "aerosandbox>=4.2.7",
 ]
 
 [project.optional-dependencies]
-# Extras are for consumers of the published package. Training and docs
-# dependencies live in [dependency-groups] instead, since the training code
-# is not shipped in the wheel and is only usable from a repo checkout.
+# Extras are for published-package features. Repository-only training
+# dependencies live in [dependency-groups].
 test = [
     "pytest>=7.0",
-    "nbval>=0.10",
 ]
 
 [project.urls]
@@ -62,18 +63,44 @@ Source = "https://github.com/peterdsharpe/NeuralFoil"
 "Bug Reports" = "https://github.com/peterdsharpe/NeuralFoil/issues"
 
 [dependency-groups]
-training = [
-    "torch>=2.0",
-    "ray>=2.7",
-    "tyro>=0.9",
+datagen = [
+    # Dataset generation only: keeps torch out of the environment.
     "polars>=1.0",
-    "tqdm>=4.60",
+    "tyro>=0.9",
+]
+torch = [
+    "torch>=2.13",
+]
+training = [
+    { include-group = "datagen" },
+    { include-group = "torch" },
+    "mlflow>=3.14.0",
 ]
 dev = [
     { include-group = "training" },
+    "ipykernel>=7.3.0",
+    "ipython>=9.15.0",
     "pytest>=7.0",
-    "nbval>=0.10",
 ]
+
+# The released versions of AeroSandbox require neuralfoil<0.4, so `uv lock` would find no solution for
+# a checkout of 0.4. This repeats the other requirements of the locked version. Remove it once an
+# AeroSandbox release accepts 0.4.
+[[tool.uv.dependency-metadata]]
+name = "aerosandbox"
+version = "4.2.10"
+requires-dist = [
+    "casadi>=3.7.2",
+    "dill>=0.4.0",
+    "matplotlib>=3.10.7",
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "scipy>=1.15.3",
+    "seaborn>=0.13.2",
+    "sortedcontainers>=2.4.0",
+    "tqdm>=4.67.1",
+]
+requires-python = ">=3.10"
 
 [tool.hatch.build.targets.wheel]
 packages = ["neuralfoil"]
@@ -81,8 +108,27 @@ packages = ["neuralfoil"]
 [tool.hatch.build.targets.sdist]
 include = [
     "/neuralfoil",
-    "/tests",
     "/pyproject.toml",
     "/README.md",
     "/LICENSE.txt",
 ]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not integration'"
+markers = [
+    "integration: exercises external executables and runs in its own CI job",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+# One-off scripts, studies, papers, and media aren't part of the enforced surface.
+extend-exclude = [
+    "studies",
+    "benchmarking",
+    "paper",
+    "media",
+]
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B", "SIM", "RUF"]
