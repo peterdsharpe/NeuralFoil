@@ -80,7 +80,8 @@ aero = nf.get_aero_from_airfoil(  # You can use an airfoil name as an entry poin
 )
 
 # Scalar coefficients stay at the top level; transition locations are structured:
-# aero["transition"]["upper"]                         # shape (n_cases,)
+# aero["transition"]["upper"]
+# Each result has the shape of your inputs: a number here, an array for `alpha=np.linspace(...)`.
 
 # Boundary-layer distributions are opt-in (they make the smaller models up to 2x slower
 # and dominate the symbolic graph in CasADi), so request them explicitly:
@@ -90,7 +91,7 @@ aero = nf.get_aero_from_airfoil(
     Re=5e6,
     include_boundary_layer=True,
 )
-# aero["boundary_layer"]["upper"]["ue_over_vinf"]    # shape (n_cases, 32)
+# aero["boundary_layer"]["upper"]["ue_over_vinf"]    # shape (32,), or (n_cases, 32) for arrays
 ```
 
 By default (`include_boundary_layer=False`) NeuralFoil returns confidence, aerodynamic
@@ -108,12 +109,13 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | In 0.3 | Now |
 | --- | --- |
 | `aero["Top_Xtr"]`, `aero["Bot_Xtr"]` | `aero["transition"]["upper"]`, `aero["transition"]["lower"]` |
-| `aero["upper_bl_theta_0"]`, `aero["upper_bl_theta_1"]`, ... | `aero["boundary_layer"]["upper"]["theta"]`, with shape `(n_cases, 32)` |
+| `aero["upper_bl_theta_0"]`, `aero["upper_bl_theta_1"]`, ... | `aero["boundary_layer"]["upper"]["theta"]`, with the 32 stations in the last dimension |
 | `aero["upper_bl_H_0"]`, ... | `aero["boundary_layer"]["upper"]["H"]` |
 | `aero["upper_bl_ue/vinf_0"]`, ... | `aero["boundary_layer"]["upper"]["ue_over_vinf"]` |
+| Arrays of length 1 for scalar inputs | Numbers. `aero["CL"][0]` still works, with a `DeprecationWarning`. Loops, `len()`, `np.concatenate()`, and an index on a computed value such as `aero["CL"] / aero["CD"]` do not: remove them, or pass `alpha=[5]` to get arrays |
 | Boundary layer always returned | Only with `include_boundary_layer=True`. Without it, reading an old key such as `aero["upper_bl_H_0"]` evaluates the model a second time |
 | `get_aero_from_airfoil(airfoil, 5, 1e6, 9)` | `get_aero_from_airfoil(airfoil, 5, 1e6, n_crit=9)`: arguments after `Re` are keyword-only |
-| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries |
+| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case |
 | No Mach number | `mach=0.3` |
 | Python 3.10+ | Python 3.11+ |
 | 8 model sizes, `"xxsmall"` to `"xxxlarge"` | 5 model sizes, `"xsmall"` to `"xlarge"`. `"xxsmall"`, `"xxlarge"` and `"xxxlarge"` select `"xsmall"`, `"large"` and `"xlarge"`, which are faster and more accurate. The same name is a different network, so choose again from the [table below](#speed) |

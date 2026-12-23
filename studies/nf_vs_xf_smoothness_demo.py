@@ -156,7 +156,7 @@ import aerosandbox.tools.pretty_plots as p
 fig, ax = plt.subplots(figsize=(6, 4))
 ax.plot(
     blend_fractions,
-    np.concatenate([state.aero_nf["CD"] for state in s]),
+    np.array([state.aero_nf["CD"] for state in s]),
     label="NeuralFoil",
 )
 ax.plot(

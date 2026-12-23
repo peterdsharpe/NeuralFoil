@@ -17,8 +17,8 @@ def test_always_returns_an_answer(alpha, Re):
     )
     for field in _spec.SCHEMA.outputs:
         assert np.all(np.isfinite(_spec.get_key_path(aero, field.key_path))), field.key_path
-    assert 0 <= float(aero["analysis_confidence"][0]) <= 1
-    assert float(aero["CD"][0]) > 0
+    assert 0 <= aero["analysis_confidence"] <= 1
+    assert aero["CD"] > 0
 
 
 def test_mx_reverse_derivatives_are_finite_outside_training_distribution():

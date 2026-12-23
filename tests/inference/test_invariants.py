@@ -39,11 +39,9 @@ def test_symmetric_airfoil_at_zero_alpha_is_exactly_zero():
         aero = nf.get_aero_from_kulfan_parameters(
             symmetric_kulfan, alpha=0.0, Re=1e6, model_size=model_size
         )
-        assert abs(float(aero["CL"][0])) < 1e-14
-        assert abs(float(aero["CM"][0])) < 1e-14
-        assert float(aero["transition"]["upper"][0]) == pytest.approx(
-            float(aero["transition"]["lower"][0]), abs=1e-14
-        )
+        assert abs(aero["CL"]) < 1e-14
+        assert abs(aero["CM"]) < 1e-14
+        assert aero["transition"]["upper"] == pytest.approx(aero["transition"]["lower"], abs=1e-14)
 
 
 def test_mirror_identity():
@@ -111,11 +109,11 @@ def test_output_contract():
     for field in _spec.SCHEMA.outputs:
         value = _spec.get_key_path(aero, field.key_path)
         assert np.all(np.isfinite(value)), field.key_path
-        assert value.shape == ((1, *field.shape) if field.shape else (1,))
-    assert 0 <= float(aero["analysis_confidence"][0]) <= 1
-    assert float(aero["CD"][0]) > 0
-    assert 0 <= float(aero["transition"]["upper"][0]) <= 1
-    assert 0 <= float(aero["transition"]["lower"][0]) <= 1
+        assert np.shape(value) == field.shape
+    assert 0 <= aero["analysis_confidence"] <= 1
+    assert aero["CD"] > 0
+    assert 0 <= aero["transition"]["upper"] <= 1
+    assert 0 <= aero["transition"]["lower"] <= 1
     for side in ("upper", "lower"):
         assert np.all(aero["boundary_layer"][side]["theta"] > 0)
         assert np.all(aero["boundary_layer"][side]["H"] > 1)
@@ -147,7 +145,7 @@ def test_vectorized_matches_scalar_loop():
         for field in _spec.SCHEMA.outputs:
             np.testing.assert_allclose(
                 _spec.get_key_path(aero_batch, field.key_path)[i],
-                _spec.get_key_path(aero_single, field.key_path)[0],
+                _spec.get_key_path(aero_single, field.key_path),
                 rtol=1e-9,
                 atol=1e-12,
             )

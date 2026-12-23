@@ -82,7 +82,7 @@ def test_symbolic_weights_of_one_airfoil_match_numpy(arrange):
     )
     numeric = nf.get_aero_from_kulfan_parameters(KULFAN, alpha=3.0, Re=RE, model_size="xsmall")
     CL = casadi.Function("CL", [weights], [symbolic["CL"]])(KULFAN["upper_weights"])
-    np.testing.assert_allclose(float(CL), numeric["CL"][0], rtol=1e-10)
+    np.testing.assert_allclose(float(CL), numeric["CL"], rtol=1e-10)
 
 
 @pytest.mark.parametrize("key_path", [("CL",), ("CD",), ("CM",)], ids=lambda p: p[0])
@@ -93,8 +93,8 @@ def test_symbolic_gradients_match_finite_differences(key_path, alpha_0):
     derivative = casadi.Function("d", [alpha], [casadi.jacobian(value, alpha)])
 
     step = 1e-5
-    forward = float(_spec.get_key_path(_aero(alpha_0 + step), key_path)[0])
-    backward = float(_spec.get_key_path(_aero(alpha_0 - step), key_path)[0])
+    forward = _spec.get_key_path(_aero(alpha_0 + step), key_path)
+    backward = _spec.get_key_path(_aero(alpha_0 - step), key_path)
     finite_difference = (forward - backward) / (2 * step)
 
     np.testing.assert_allclose(float(derivative(alpha_0)), finite_difference, rtol=1e-4, atol=1e-9)

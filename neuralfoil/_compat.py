@@ -5,7 +5,9 @@ from collections.abc import Callable
 from functools import cached_property
 from typing import Any
 
-from neuralfoil import _spec
+import numpy as np
+
+from neuralfoil import _backend_numpy, _spec
 
 # Each retired model size, with the current one that is both faster and more accurate.
 _RETIRED_SIZES = {"xxsmall": "xsmall", "xxlarge": "large", "xxxlarge": "xlarge"}
@@ -23,7 +25,7 @@ def _flat_keys() -> dict[str, tuple[_spec.KeyPath, int | None, str]]:
             message = (
                 f'The keys "{side}_bl_{old}_0", ... are from NeuralFoil 0.3: pass '
                 f'include_boundary_layer=True, and use ["boundary_layer"]["{side}"]["{new}"], '
-                f"of shape (n_cases, {_spec.N_BL_POINTS})."
+                f"with the {_spec.N_BL_POINTS} stations in the last dimension."
             )
             for station in range(_spec.N_BL_POINTS):
                 keys[f"{side}_bl_{old}_{station}"] = (
@@ -53,6 +55,30 @@ def current_model_size(model_size: str) -> str:
     return current
 
 
+class _Number(np.float64):
+    """A result for scalar inputs. NeuralFoil 0.3 gave an array of length 1, so [0] still works."""
+
+    __iter__ = None  # Otherwise, __getitem__ would make this look like a sequence
+
+    def __reduce__(self) -> tuple[type, tuple[float]]:
+        return _Number, (float(self),)
+
+    def __getitem__(self, index: Any) -> Any:
+        warnings.warn(
+            "For scalar inputs, NeuralFoil 0.4 gives numbers, not arrays of length 1: "
+            "leave out the index.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return np.array([float(self)])[index]
+
+
+def number_or_array(value: Any) -> Any:
+    """Turn a zero-dimensional result into a number, and leave arrays and CasADi values alone."""
+    is_scalar = isinstance(value, (np.floating, np.ndarray)) and value.ndim == 0
+    return _Number(value) if is_scalar else value
+
+
 class AeroResult(dict):
     """
     The nested result dictionary, which also answers the flat keys of NeuralFoil 0.3.
@@ -75,7 +101,8 @@ class AeroResult(dict):
         if station is None:
             return _spec.get_key_path(self, key_path)
         source = self if "boundary_layer" in self else self._full_result
-        return _spec.get_key_path(source, key_path)[:, station]
+        profile = _spec.get_key_path(source, key_path)
+        return number_or_array(_backend_numpy.feature_item(profile, station))
 
     def __missing__(self, key: Any) -> Any:
         if key in _FLAT_KEYS:

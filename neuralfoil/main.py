@@ -9,7 +9,7 @@ import numpy as np
 
 from neuralfoil import _backend_numpy, _core, _spec
 from neuralfoil._artifact import load_model_artifact
-from neuralfoil._compat import AeroResult, current_model_size
+from neuralfoil._compat import AeroResult, current_model_size, number_or_array
 
 if TYPE_CHECKING:
     from aerosandbox import Airfoil, KulfanAirfoil
@@ -109,8 +109,9 @@ def get_aero_from_kulfan_parameters(
             - "H": Boundary-layer kinematic shape factor at those locations.
             - "ue_over_vinf": Ratio of edge velocity to freestream velocity at those locations.
 
-        Scalar leaves have shape ``(n_cases,)`` and boundary-layer leaves have
-        shape ``(n_cases, 32)``. The ``"boundary_layer"`` key is present only if
+        For a single case (scalars, and weights of shape ``(8,)``), the coefficients are numbers
+        and each boundary-layer leaf has shape ``(32,)``. Otherwise, they have shapes
+        ``(n_cases,)`` and ``(n_cases, 32)``. The ``"boundary_layer"`` key is present only if
         ``include_boundary_layer=True``.
     """
     model_size = current_model_size(model_size)
@@ -164,7 +165,8 @@ def get_aero_from_kulfan_parameters(
     # algebraically equivalent fused NumPy implementation.
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     scalar_output = not include_boundary_layer
-    if _backend_numpy._is_casadi_type(x):
+    symbolic = _backend_numpy._is_casadi_type(x)
+    if symbolic:
         layers = list(model.layers)
         output_flip = _spec.OUTPUT_FLIP
         if scalar_output:
@@ -189,11 +191,16 @@ def get_aero_from_kulfan_parameters(
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
     )
+    # Results have the shape of the operating conditions, so scalar inputs give numbers. CasADi
+    # has no zero-dimensional values.
+    is_scalar = not symbolic and all(np.ndim(row) == 0 for row in input_rows)
+    batch_shape = () if is_scalar else (n_cases,)
     tree = _spec.tree_from_key_paths(
         {
-            field.key_path: _backend_numpy.reshape(
-                _spec.get_key_path(results, field.key_path),
-                (n_cases, *field.shape) if field.shape else -1,
+            field.key_path: number_or_array(
+                _backend_numpy.reshape(
+                    _spec.get_key_path(results, field.key_path), (*batch_shape, *field.shape)
+                )
             )
             for field in output_fields
         }
@@ -296,7 +303,7 @@ def get_aero_from_airfoil(
     cos_alpha, sin_alpha = _backend_numpy.cosd(alpha), _backend_numpy.sind(alpha)
     normal_force = raw_aero["CL"] * cos_alpha + raw_aero["CD"] * sin_alpha
     axial_force = raw_aero["CD"] * cos_alpha - raw_aero["CL"] * sin_alpha
-    raw_aero["CM"] = (
+    raw_aero["CM"] = number_or_array(
         raw_aero["CM"] - normal_force * x_translation_qc + axial_force * y_translation_qc
     )
 

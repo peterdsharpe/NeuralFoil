@@ -132,6 +132,34 @@ H = [aero[f"upper_bl_H_{i}"] for i in range(32)]
     assert run.stderr.count("DeprecationWarning") == 3
 
 
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+@pytest.mark.parametrize("n_crit, shape", [(9.0, ()), ([9.0], (1,)), ([9.0, 5.0], (2,))])
+def test_results_have_the_shape_of_the_inputs(n_crit, shape):
+    aero = nf.get_aero_from_airfoil(
+        "naca4412", 5.0, 1e6, n_crit=n_crit, model_size="xsmall", include_boundary_layer=True
+    )
+    for value in (aero["CL"], aero["CM"], aero["transition"]["upper"]):
+        assert np.shape(value) == shape
+        assert isinstance(value, np.ndarray if shape else float)
+    assert aero["boundary_layer"]["upper"]["H"].shape == (*shape, 32)
+
+
+def test_single_results_are_numbers_that_accept_an_index():
+    """NumPy 2.4 refuses float() of an array of length 1, which NeuralFoil 0.3 gave."""
+    aero = nf.get_aero_from_airfoil("naca4412", 5.0, 1e6, model_size="xsmall")
+    array = nf.get_aero_from_airfoil("naca4412", [5.0], 1e6, model_size="xsmall")
+    with pytest.warns(DeprecationWarning, match="from NeuralFoil 0.3"):
+        old_keys = [(aero[key], array[key]) for key in ("Top_Xtr", "upper_bl_H_3")]
+    for number, expected in [(aero[key], array[key]) for key in ("CL", "CD", "CM")] + old_keys:
+        assert float(number) == number == pickle.loads(pickle.dumps(number)) == expected[0]
+        assert f"{number:.4f}" == f"{expected[0]:.4f}"
+        assert not np.iterable(number)
+        assert np.ravel(number)[0] == np.atleast_1d(number)[0] == number.item() == number
+        with pytest.warns(DeprecationWarning, match="leave out the index") as record:
+            assert number[0] == number[-1] == pickle.loads(pickle.dumps(number))[0] == number
+        assert {warning.filename for warning in record} == {__file__}
+
+
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")
 def test_released_aerosandbox_interface():
     """AeroSandbox 4.2 reads the old keys, with numbers and with CasADi variables."""

@@ -13,9 +13,9 @@
   "rules": [
     "For a named airfoil, call nf.get_aero_from_airfoil(\"naca4412\", alpha=5, Re=1e6). Use nf.get_aero_from_coordinates or nf.get_aero_from_dat_file for other shapes.",
     "alpha is in degrees. alpha, Re, mach and n_crit can be arrays of one shared length: pass them in one call instead of looping.",
-    "Results are arrays with one value per case, for scalar inputs too: read aero[\"CL\"][0] for a single case.",
+    "Results have the shape of the inputs: aero[\"CL\"] is a number for scalar inputs, and an array with one value per case for array inputs.",
     "The transition locations are aero[\"transition\"][\"upper\"] and aero[\"transition\"][\"lower\"], as x/c.",
-    "Pass include_boundary_layer=True to get aero[\"boundary_layer\"][\"upper\"][\"theta\"], [\"H\"] and [\"ue_over_vinf\"], with shape (n_cases, 32), at the chordwise stations nf.bl_x_points.",
+    "Pass include_boundary_layer=True to get aero[\"boundary_layer\"][\"upper\"][\"theta\"], [\"H\"] and [\"ue_over_vinf\"], with shape (32,) for scalar inputs or (n_cases, 32) for arrays, at the chordwise stations nf.bl_x_points.",
     "model_size is \"xsmall\", \"small\", \"medium\", \"large\" (the default) or \"xlarge\". For shape optimization, use \"medium\" or \"large\", and check the final design with XFoil.",
     "The training data covers angles of attack up to about 40 degrees and Mach numbers up to 0.7. aero[\"analysis_confidence\"], between 0 and 1, is nearly 0 at larger angles of attack, but does not reliably flag a larger Mach number."
   ]

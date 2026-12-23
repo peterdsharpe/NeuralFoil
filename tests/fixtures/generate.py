@@ -91,7 +91,7 @@ def evaluate_case(case: list, model_size: ModelSize) -> dict[str, np.ndarray]:
         include_boundary_layer=True,
     )
     return {
-        ".".join(field.key_path): np.asarray(_spec.get_key_path(aero, field.key_path)[0])
+        ".".join(field.key_path): np.asarray(_spec.get_key_path(aero, field.key_path))
         for field in _spec.SCHEMA.outputs
     }
 
