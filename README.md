@@ -14,7 +14,7 @@ by [Peter Sharpe](https://peterdsharpe.github.io) (<pds [at] mit [dot] edu>)
 
 **NeuralFoil** is a tool for rapid aerodynamics analysis of airfoils, similar to [XFoil](https://web.mit.edu/drela/Public/web/xfoil/). NeuralFoil is [a hybrid of physics-informed machine learning techniques and analytical models, leveraging domain knowledge](https://github.com/peterdsharpe/NeuralFoil/blob/master/paper/out/main.pdf). Its learned core is trained on a broad [synthetic XFoil dataset](#geometry-parameterization-and-training-data).
 
-NeuralFoil is available here as a pure Python+NumPy standalone (trained in PyTorch, runtime-executed in NumPy) and directly models subsonic compressibility. It is also [available within AeroSandbox](#extended-features-transonics-post-stall-control-surface-deflections), which adds features such as control-surface deflections, post-stall coverage, and transonic extensions. Together they provide **viscous, compressible airfoil aerodynamics for (nearly) any airfoil, across $360^\circ$ angle of attack and a broad Reynolds-number range, all very quickly**. NeuralFoil is guaranteed to return an answer (no non-convergence issues), is vectorized, and is $C^\infty$-continuous (critical for gradient-based optimization). For aerodynamics experts, it also gives fine-grained boundary-layer control ($N_{\rm crit}$, forced trips) and information ($\theta$, $H$, $u_e/V_\infty$, and pressure distributions).
+NeuralFoil is available here as a pure Python+NumPy standalone (trained in PyTorch, runtime-executed in NumPy) and directly models subsonic compressibility. It is also [available within AeroSandbox](#extended-features-transonics-post-stall-control-surface-deflections), which adds features such as control-surface deflections, post-stall coverage, and transonic extensions. Together they provide **viscous, compressible airfoil aerodynamics for (nearly) any airfoil, across 360° angle of attack and a broad Reynolds-number range, all very quickly**. NeuralFoil is guaranteed to return an answer (no non-convergence issues), is vectorized, and is C<sup>∞</sup>-continuous (critical for gradient-based optimization). For aerodynamics experts, it also gives fine-grained boundary-layer control (N<sub>crit</sub>, forced trips) and information (θ, H, u<sub>e</sub>/V<sub>∞</sub>, and pressure distributions).
 
 A unique feature is that NeuralFoil also assesses its own trustworthiness, yielding an [`"analysis_confidence"`](#accuracy) output: queries where flow is sensitive or strongly out-of-distribution are flagged (though [not reliably for Mach number](#valid-range)). This is especially useful for design optimization, where [constraining this uncertainty metric](https://github.com/peterdsharpe/AeroSandbox/blob/master/tutorial/06%20-%20Aerodynamics/02%20-%20AeroSandbox%202D%20Aerodynamics%20Tools/02%20-%20NeuralFoil%20Optimization.ipynb) ensures designs are [robust to small changes in shape and flow conditions.](https://web.mit.edu/drela/OldFiles/Public/papers/Pros_Cons_Airfoil_Optimization.pdf)
 
@@ -98,7 +98,7 @@ scalar predictions are identical either way.
 
 ### Valid Range
 
-NeuralFoil's training data covers angles of attack up to about $\pm 40^\circ$, Mach numbers up to 0.7, and mostly Reynolds numbers from $10^3$ to $10^8$. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly $\pm 50^\circ$, and that of `"xlarge"` beyond roughly $\pm 60^\circ$ or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, but it does not reliably flag a Mach number outside the range. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full $360^\circ$ range of angle of attack.
+NeuralFoil's training data covers angles of attack up to about ±40°, Mach numbers up to 0.7, and mostly Reynolds numbers from 10<sup>3</sup> to 10<sup>8</sup>. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly ±50°, and that of `"xlarge"` beyond roughly ±60° or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, but it does not reliably flag a Mach number outside the range. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full 360° range of angle of attack.
 
 ### Upgrading from NeuralFoil 0.3
 
@@ -118,13 +118,13 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | Python 3.10+ | Python 3.11+ |
 | 8 model sizes, `"xxsmall"` to `"xxxlarge"` | 5 model sizes, `"xsmall"` to `"xlarge"`. `"xxsmall"`, `"xxlarge"` and `"xxxlarge"` select `"xsmall"`, `"large"` and `"xlarge"`, which are faster and more accurate. The same name is a different network, so choose again from the [table below](#speed) |
 
-`aero["CM"]` is the moment about $(0.25, 0)$ in the coordinates that you give. For airfoils drawn away from their usual position (leading edge at the origin, unit chord along the $x$-axis), NeuralFoil 0.3 ignored the angle of attack and the chord when it moved the moment to this point, so `aero["CM"]` changes for them.
+`aero["CM"]` is the moment about (0.25, 0) in the coordinates that you give. For airfoils drawn away from their usual position (leading edge at the origin, unit chord along the x-axis), NeuralFoil 0.3 ignored the angle of attack and the chord when it moved the moment to this point, so `aero["CM"]` changes for them.
 
 ## Performance
 
 ### Accuracy
 
-Qualitatively, NeuralFoil tracks XFoil very closely across a wide range of $\alpha$ and $Re$ values. In the figure below, we compare the performance of NeuralFoil to XFoil on $C_L, C_D$ polar prediction. Notably, the airfoil analyzed here was developed "from scratch" for a [real-world aircraft development program](https://www.prnewswire.com/news-releases/electra-flies-solar-electric-hybrid-research-aircraft-301633713.html) and is completely separate from [the airfoils used during NeuralFoil's training](#geometry-parameterization-and-training-data), so NeuralFoil isn't cheating by "memorizing" this airfoil's performance. Each color in the figure below represents analyses at a different Reynolds number.
+Qualitatively, NeuralFoil tracks XFoil very closely across a wide range of α and Re values. In the figure below, we compare the performance of NeuralFoil to XFoil on C<sub>L</sub>, C<sub>D</sub> polar prediction. Notably, the airfoil analyzed here was developed "from scratch" for a [real-world aircraft development program](https://www.prnewswire.com/news-releases/electra-flies-solar-electric-hybrid-research-aircraft-301633713.html) and is completely separate from [the airfoils used during NeuralFoil's training](#geometry-parameterization-and-training-data), so NeuralFoil isn't cheating by "memorizing" this airfoil's performance. Each color in the figure below represents analyses at a different Reynolds number.
 
 <a name="clcd-polar"></a>
 
@@ -134,7 +134,7 @@ Qualitatively, NeuralFoil tracks XFoil very closely across a wide range of $\alp
 
 NeuralFoil is typically accurate to within a few percent of XFoil's predictions. Note that this figure is on a truly out-of-sample airfoil, so airfoils that are closer to the training set will have even more accurate results.
 
-NeuralFoil also [has the benefit of smoothing out XFoil's "jagged" predictions](#xfoil-benefit-question) (for example, near $C_L=1.4$ at $Re=\mathrm{80k}$) in cases where XFoil is not reliably converging, which would otherwise make optimization difficult. On that note, NeuralFoil will also give you an `"analysis_confidence"` output, which is a measure of uncertainty. Below, we show the same figure as before, but color the NeuralFoil results by analysis confidence. This illustrates how regions with delicate or uncertain aerodynamic behavior are flagged.
+NeuralFoil also [has the benefit of smoothing out XFoil's "jagged" predictions](#xfoil-benefit-question) (for example, near C<sub>L</sub> = 1.4 at Re = 80k) in cases where XFoil is not reliably converging, which would otherwise make optimization difficult. On that note, NeuralFoil will also give you an `"analysis_confidence"` output, which is a measure of uncertainty. Below, we show the same figure as before, but color the NeuralFoil results by analysis confidence. This illustrates how regions with delicate or uncertain aerodynamic behavior are flagged.
 
 <p align="center">
 	<img src="https://raw.githubusercontent.com/peterdsharpe/NeuralFoil/master/benchmarking/neuralfoil_point_comparison_with_analysis_confidence.svg" width="1000" />
@@ -153,9 +153,9 @@ In the table below, we quantify the performance of the NeuralFoil ("NF") models 
 - **Accuracy**: how close are the predictions to XFoil's?
 - **Computational Cost**: how long does it take to run?
 
-This table details both considerations for the current model family. Accuracy is measured on 358 airfoils from the UIUC database that never appear in the training data themselves, although most training shapes are blends and perturbations of airfoils from that database. They were used only to choose among the final fine-tuned candidates of each size (two to ten per size), and they are analyzed with XFoil at ordinary operating conditions ($Re$ of $2\times10^5$, $10^6$, and $5\times10^6$; $\alpha$ from $-4^\circ$ to $12^\circ$; $N_{\rm crit}=9$; incompressible), over the 8,487 cases where XFoil converged. All runtimes are from one server CPU, and will vary by machine. NeuralFoil runs on eight cores with the default `include_boundary_layer=False`, either one case per call or 100,000 cases in one vectorized call; XFoil runs one case at a time with its default 160 panels. (Every size is monotone: each larger model is both slower and more accurate than the one before it.)
+This table details both considerations for the current model family. Accuracy is measured on 358 airfoils from the UIUC database that never appear in the training data themselves, although most training shapes are blends and perturbations of airfoils from that database. They were used only to choose among the final fine-tuned candidates of each size (two to ten per size), and they are analyzed with XFoil at ordinary operating conditions (Re of 2×10<sup>5</sup>, 10<sup>6</sup>, and 5×10<sup>6</sup>; α from −4° to 12°; N<sub>crit</sub> = 9; incompressible), over the 8,487 cases where XFoil converged. All runtimes are from one server CPU, and will vary by machine. NeuralFoil runs on eight cores with the default `include_boundary_layer=False`, either one case per call or 100,000 cases in one vectorized call; XFoil runs one case at a time with its default 160 panels. (Every size is monotone: each larger model is both slower and more accurate than the one before it.)
 
-<table><thead><tr><th>Aerodynamics Model</th><th colspan="4">Mean Absolute Error (MAE) with respect to XFoil</th><th colspan="2">Runtime</th></tr></thead><tbody><tr><td></td><td>Lift Coeff.<br>$C_L$</td><td>Fractional Drag Coeff.<br>$\ln(C_D)$&nbsp;&nbsp;&nbsp;†</td><td>Moment Coeff.<br>$C_M$</td><td>Transition Locations<br>$x_{tr}/c$</td><td>1 case</td><td>100,000 cases</td></tr>
+<table><thead><tr><th>Aerodynamics Model</th><td colspan="4" align="center"><b>Mean Absolute Error (MAE) with respect to XFoil</b></td><td colspan="2" align="center"><b>Runtime</b></td></tr></thead><tbody><tr><td></td><td>Lift Coeff.<br>C<sub>L</sub></td><td>Fractional Drag Coeff.<br>ln(C<sub>D</sub>)&nbsp;&nbsp;&nbsp;†</td><td>Moment Coeff.<br>C<sub>M</sub></td><td>Transition Locations<br>x<sub>tr</sub>/c</td><td>1 case</td><td>100,000 cases</td></tr>
 <tr><td>NF "xsmall"</td><td>0.012</td><td>0.039</td><td>0.0024</td><td>0.028</td><td>0.17 ms</td><td>0.23 sec</td></tr>
 <tr><td>NF "small"</td><td>0.008</td><td>0.023</td><td>0.0015</td><td>0.012</td><td>0.18 ms</td><td>0.32 sec</td></tr>
 <tr><td>NF "medium"</td><td>0.005</td><td>0.016</td><td>0.0010</td><td>0.007</td><td>0.22 ms</td><td>0.64 sec</td></tr>
@@ -164,7 +164,7 @@ This table details both considerations for the current model family. Accuracy is
 <tr><td>XFoil</td><td>0</td><td>0</td><td>0</td><td>0</td><td>33 ms</td><td>55 min</td></tr>
 </tbody></table>
 
-> † The deviation of $\ln(C_D)$ can be thought of as "the typical relative error in $C_D$". For example, if the mean absolute error (MAE) of $\ln(C_D)$ is 0.020, you can think of it as "typically, drag is accurate to within 2.0% of XFoil."
+> † The deviation of ln(C<sub>D</sub>) can be thought of as "the typical relative error in C<sub>D</sub>". For example, if the mean absolute error (MAE) of ln(C<sub>D</sub>) is 0.020, you can think of it as "typically, drag is accurate to within 2.0% of XFoil."
 
 A better way to look at this tradeoff against XFoil is to assess speedup *while controlling for equivalent accuracy*. (After all, [it is usually trivial to get a speedup if you don't care about accuracy - just use a coarser discretization](https://x.com/shoyer/status/1362301955243057154).) This is shown in the plot below, where we vary the accuracy "knobs" for both XFoil and NeuralFoil - discretization resolution for XFoil, and model size for NeuralFoil. As shown here, NeuralFoil achieves a 30x to 200x speedup over XFoil for a given level of accuracy, if a single analysis is run. For batched analyses, the vectorization advantage of NeuralFoil can result in speedups of 500x to 4,000x at the same accuracy. More details on this benchmark setup are available in the [NeuralFoil whitepaper](https://github.com/peterdsharpe/NeuralFoil/blob/master/paper/out/main.pdf).
 
@@ -219,7 +219,7 @@ dCD_dweights = np.ravel(dCD_dweights)  # CasADi returns its own matrix type
 NeuralFoil directly models subsonic Mach effects: pass `mach` to any analysis entry point. For features beyond that scope, consider using NeuralFoil via [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) (specifically, through [`asb.Airfoil.get_aero_from_neuralfoil()`](https://github.com/peterdsharpe/AeroSandbox/blob/8ad83aa4e4e40c503884c722143b7730c08089fa/aerosandbox/geometry/airfoil/airfoil.py#L607)). This provides several extensions:
 
 * **Transonic and supersonic extensions**. AeroSandbox evaluates NeuralFoil at Mach 0, and applies its own compressibility corrections, with critical-Mach and wave-drag models. Accuracy is less reliable beyond the drag-divergence Mach number, although it still [agrees reasonably closely when compared to RANS CFD](https://github.com/peterdsharpe/AeroSandbox/blob/master/studies/WingTransonics/compare_methods.py).
-* **Post-stall aerodynamics** (i.e., truly 360 degree range of $\alpha$). This is useful for applications like wind turbine blades or propeller roots, where the airfoil may be operating at high angles of attack.
+* **Post-stall aerodynamics** (i.e., truly 360 degree range of α). This is useful for applications like wind turbine blades or propeller roots, where the airfoil may be operating at high angles of attack.
 * **Control surface deflections**. Currently only trailing-edge control surface deflections are supported in AeroSandbox's NeuralFoil interface.
 
 Validation cases for all three features are given in the [NeuralFoil whitepaper](https://github.com/peterdsharpe/NeuralFoil/blob/master/paper/out/main.pdf).
@@ -241,7 +241,7 @@ To run models, NeuralFoil currently requires minimal dependencies:
 
 <a name="parameterization-question"></a>
 
-As a user, you can give an airfoil in many different formats—for example, by name, as a set of $(x,y)$ coordinates, as a .dat file, or as an AeroSandbox `Airfoil` object. However, under the hood, NeuralFoil parameterizes the airfoil geometry using the CST (Kulfan) parameterization. (You can also directly pass in Kulfan parameters if preferred.)
+As a user, you can give an airfoil in many different formats—for example, by name, as a set of (x, y) coordinates, as a .dat file, or as an AeroSandbox `Airfoil` object. However, under the hood, NeuralFoil parameterizes the airfoil geometry using the CST (Kulfan) parameterization. (You can also directly pass in Kulfan parameters if preferred.)
 
 The airfoil shape fed into NeuralFoil's neural networks is in the form of an 8-parameter-per-side CST (Kulfan) parameterization, with Kulfan's added leading-edge-modification (LEM) and trailing-edge thickness parameter. This gives a total of (8 * 2 + 1 + 1) = 18 parameters to describe a given airfoil shape.
 
@@ -282,12 +282,12 @@ Why not just use XFoil directly?
 
 > XFoil is a truly excellent piece of aerospace software engineering and is the gold standard of airfoil analysis, for good reason. When its assumptions hold (airfoils in subsonic flow without massive separation), [**XFoil's accuracy actually exceeds that of RANS CFD**](https://www.sciencedirect.com/science/article/abs/pii/S1270963816300839), yet it has ~1000x lower computational cost. XFoil shines in particular for human-in-the-loop airfoil design. However, XFoil is not the right tool for all applications, for a few reasons:
 > 
-> - XFoil exhibits hysteresis: you can get slightly different solutions (for the same airfoil, $\alpha$, and $Re$) depending on whether you sweep $\alpha$ up or down, as Newton iteration is resumed from the last converged solution and uniqueness is not guaranteed. This hysteresis can be a big problem for design optimization.
+> - XFoil exhibits hysteresis: you can get slightly different solutions (for the same airfoil, α, and Re) depending on whether you sweep α up or down, as Newton iteration is resumed from the last converged solution and uniqueness is not guaranteed. This hysteresis can be a big problem for design optimization.
 > - XFoil is not differentiable, in the sense that it doesn't tell you how performance changes w.r.t. airfoil shape (via, for example, an adjoint). NeuralFoil does, with [exact derivatives through CasADi](#derivatives). Beyond that, the "path to obtain an efficient gradient" is very straightforward for NeuralFoil's pure NumPy code, where many excellent options exist (e.g., [JAX](https://github.com/jax-ml/jax)). In contrast, gradient options for Fortran code (the language XFoil is in) either don't exist or are significantly less advanced (e.g., Tapenade). The most promising option for XFoil is probably [CMPLXFOIL](https://github.com/mdolab/CMPLXFOIL), which computes complex-step (effectively, forward-mode) gradients. However, even if you can get a gradient from XFoil, it still may not be very useful, because...
-> - [XFoil's solutions intrinsically lack $C^1$-continuity](https://github.com/peterdsharpe/NeuralFoil/blob/master/studies/nf_vs_xf_smoothness_demo.svg). NeuralFoil, by contrast, is guaranteed to be $C^\infty$-continuous by construction (except for its transition locations, which are clipped to $[0, 1]$). This is critical for gradient-based optimization.
+> - [XFoil's solutions intrinsically lack C<sup>1</sup>-continuity](https://github.com/peterdsharpe/NeuralFoil/blob/master/studies/nf_vs_xf_smoothness_demo.svg). NeuralFoil, by contrast, is guaranteed to be C<sup>∞</sup>-continuous by construction (except for its transition locations, which are clipped to [0, 1]). This is critical for gradient-based optimization.
 >   - Even if one tries to compute gradients of XFoil's outputs by finite-differencing or complex-stepping, these gradients are often inaccurate.
->   - Notably, this is *not* just due to limited precision of XFoil's reported outputs - even at arbitrary floating point precision, its actual mathematical formulation is fundamentally not $C^1$-continuous.
->   - A bit into the weeds, but: this comes down to how XFoil handles transition (onset of turbulence). XFoil does a cut-cell approach on the transitioning interval, and while this specific cut-cell implementation restores $C^0$-continuity (i.e., transition won't truly "jump" from one node to another discretely), gradients of the laminar and turbulent BL closure functions still change at the cell interface due to the differing BL parameters ($H$ and $Re_\theta$) from node to node. This loses $C^1$ continuity, causing a "ragged" polar at the microscopic level. In theory $C^1$-continuity could be restored by [also blending the BL shape variables through the transitioning cell interval](https://dspace.mit.edu/handle/1721.1/119272) (intermittency), but that unleashes some ugly integrals and is not done in XFoil.
+>   - Notably, this is *not* just due to limited precision of XFoil's reported outputs - even at arbitrary floating point precision, its actual mathematical formulation is fundamentally not C<sup>1</sup>-continuous.
+>   - A bit into the weeds, but: this comes down to how XFoil handles transition (onset of turbulence). XFoil does a cut-cell approach on the transitioning interval, and while this specific cut-cell implementation restores C<sup>0</sup>-continuity (i.e., transition won't truly "jump" from one node to another discretely), gradients of the laminar and turbulent BL closure functions still change at the cell interface due to the differing BL parameters (H and Re<sub>θ</sub>) from node to node. This loses C<sup>1</sup> continuity, causing a "ragged" polar at the microscopic level. In theory C<sup>1</sup>-continuity could be restored by [also blending the BL shape variables through the transitioning cell interval](https://dspace.mit.edu/handle/1721.1/119272) (intermittency), but that unleashes some ugly integrals and is not done in XFoil.
 >     - For more on this, see [Adler, Gray, and Martins, "To CFD or not to CFD?..."](http://websites.umich.edu/~mdolaboratory/pdf/Adler2022c.pdf), Figure 7.
 > - While XFoil is ~1000x faster than RANS CFD, NeuralFoil [can be another ~1000x faster to evaluate than XFoil](#performance). NeuralFoil is also much easier to interface with on a memory level than XFoil, which means you won't find yourself I/O bound from file reading/writing like you will with XFoil. ([Memory interfacing with XFoil is possible](https://github.com/DARcorporation/xfoil-python), but rare.)
 > - XFoil is not vectorized, which exacerbates the speed advantage of a (vectorized) neural network when analyzing large batches of airfoil cases simultaneously.
@@ -306,22 +306,22 @@ Why not use a neural network trained on RANS CFD instead?
 What's the underlying neural network architecture used in NeuralFoil? In what sense is it "physics-informed"?
 
 > Surprisingly basic: the learned core is a residual MLP whose depth and width vary by model size. Its activation is Squareplus,
-> $$
+> ```math
 > \phi(z) = \frac{z + \sqrt{z^2 + 1}}{2}.
-> $$
+> ```
 > An input projection first produces
-> $$
+> ```math
 > h_0 = \phi\left(W_\mathrm{in}x + b_\mathrm{in}\right).
-> $$
+> ```
 > The first two-layer residual block consumes that activated representation directly,
-> $$
+> ```math
 > h_1 = h_0 + W_{0,2}\phi\left(W_{0,1}h_0 + b_{0,1}\right) + b_{0,2},
-> $$
+> ```
 > while the remaining blocks preactivate their inputs,
-> $$
+> ```math
 > h_{k+1} = h_k + W_{k,2}\phi\left(W_{k,1}\phi(h_k) + b_{k,1}\right) + b_{k,2}, \qquad k \ge 1.
-> $$
-> A final affine map produces the output. Overall, each network maps a 26-dimensional input latent vector to a 198-dimensional output latent vector. The second affine map in every residual block is initialized to zero, so each block initially acts as the identity. All learned maps are dense; there are no normalization layers or fixed residual scaling factors. Squareplus preserves $C^\infty$-continuity.
+> ```
+> A final affine map produces the output. Overall, each network maps a 26-dimensional input latent vector to a 198-dimensional output latent vector. The second affine map in every residual block is initialized to zero, so each block initially acts as the identity. All learned maps are dense; there are no normalization layers or fixed residual scaling factors. Squareplus preserves C<sup>∞</sup>-continuity.
 >
 > * xsmall: 2 residual blocks, 56 wide.
 > * small:  3 residual blocks, 58 wide.
