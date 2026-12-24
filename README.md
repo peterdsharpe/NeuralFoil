@@ -83,8 +83,8 @@ aero = nf.get_aero_from_airfoil(  # You can use an airfoil name as an entry poin
 # aero["transition"]["upper"]
 # Each result has the shape of your inputs: a number here, an array for `alpha=np.linspace(...)`.
 
-# Boundary-layer distributions are opt-in (they make the smaller models up to 2x slower
-# and dominate the symbolic graph in CasADi), so request them explicitly:
+# Boundary-layer distributions are opt-in (they make the smaller models up to 2x slower),
+# so request them explicitly:
 aero = nf.get_aero_from_airfoil(
     airfoil="naca4412",
     alpha=5,

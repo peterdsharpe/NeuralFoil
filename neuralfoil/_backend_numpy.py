@@ -180,6 +180,26 @@ def flip_features(x: Array, flip: _spec.LatentFlip) -> Array:
     return x[..., flip.indices] * flip.signs
 
 
+def fused_output(hidden: Array, weight: Array, bias: Array, flip: _spec.LatentFlip) -> Array:
+    """Apply the output layer to both symmetry branches, and average them."""
+    if _is_casadi_type(hidden):
+        # One product for each output field, with the flip in its weights: CasADi then leaves out
+        # the fields that nobody reads, and does not multiply by the flip matrix.
+        branch, flipped_branch = unstack_symmetry_branches(hidden)
+        flipped_weight = weight[flip.indices] * flip.signs[:, None]
+        flipped_bias = bias[flip.indices] * flip.signs
+        return concatenate_features(
+            [
+                linear(branch, weight[field], bias[field]) / 2
+                + linear(flipped_branch, flipped_weight[field], flipped_bias[field]) / 2
+                for field in _spec.OUTPUT_SLICES.values()
+                if field.stop <= len(bias)
+            ]
+        )
+    y, y_flipped = unstack_symmetry_branches(linear(hidden, weight, bias))
+    return (y + flip_features(y_flipped, flip)) / 2
+
+
 def squared_mahalanobis_distance(x: Array, mean: Array, whitener: Array) -> Scalar | Array:
     """
     Squared Mahalanobis distance for NumPy arrays or CasADi symbolics.

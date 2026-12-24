@@ -105,13 +105,13 @@ def test_fused_forward_dispatches_the_network_once(monkeypatch):
     rng, layers, distribution = _random_problem()
     x = rng.normal(size=(2, 3, _spec.N_INPUTS))
     calls = []
-    net_forward = _core.net_forward
+    hidden_layers = _core.hidden_layers
 
     def record_call(x, *args, **kwargs):
         calls.append(x.shape)
-        return net_forward(x, *args, **kwargs)
+        return hidden_layers(x, *args, **kwargs)
 
-    monkeypatch.setattr(_core, "net_forward", record_call)
+    monkeypatch.setattr(_core, "hidden_layers", record_call)
     _core.evaluate_fused(x, layers, distribution)
 
     assert calls == [(2, 3, 2, _spec.N_INPUTS)]

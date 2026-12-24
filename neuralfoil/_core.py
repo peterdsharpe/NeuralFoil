@@ -115,10 +115,10 @@ def encode_outputs(outputs, Re: Array | float, backend=_numpy_backend) -> list[A
     return _spec.pack_columns(_spec.SCHEMA.outputs, latent)
 
 
-def net_forward(
+def hidden_layers(
     x: Array, layer_weights_and_biases: list[tuple[Array, Array]], backend=_numpy_backend
 ) -> Array:
-    """Evaluate the residual MLP over the last axis of ``x``."""
+    """Evaluate the residual MLP, up to its output layer, over the last axis of ``x``."""
     input_weight, input_bias = layer_weights_and_biases[0]
     x = backend.squareplus(backend.linear(x, input_weight, input_bias))
     for block_index, ((first_weight, first_bias), (second_weight, second_bias)) in enumerate(
@@ -129,8 +129,7 @@ def net_forward(
         branch = backend.linear(branch_input, first_weight, first_bias)
         branch = backend.linear(backend.squareplus(branch), second_weight, second_bias)
         x = x + branch
-    output_weight, output_bias = layer_weights_and_biases[-1]
-    return backend.linear(x, output_weight, output_bias)
+    return x
 
 
 def squared_mahalanobis_distance(
@@ -183,15 +182,12 @@ def evaluate_fused(
     """Evaluate and average the original and alpha-flipped latent inputs."""
     x_flipped = backend.flip_features(x, _spec.INPUT_FLIP)
 
-    y_branches = net_forward(
+    hidden = hidden_layers(
         backend.stack_symmetry_branches(x, x_flipped),
         layer_weights_and_biases,
         backend,
     )
-    y, y_flipped = backend.unstack_symmetry_branches(y_branches)
-    y_unflipped = backend.flip_features(y_flipped, output_flip)
-
-    y_fused = (y + y_unflipped) / 2
+    y_fused = backend.fused_output(hidden, *layer_weights_and_biases[-1], output_flip)
     y_fused = _with_confidence_correction(y_fused, x, x_flipped, input_distribution, backend)
 
     # Both transition fields are adjacent in the latent layout.

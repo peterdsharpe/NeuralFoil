@@ -66,14 +66,15 @@ def test_fused_evaluation_clips_each_transition(monkeypatch):
     lower = _spec.OUTPUT_SLICES[("transition", "lower")].start
     cd = _spec.OUTPUT_SLICES[("CD",)].start
 
+    # The output layer is the identity, so these activations are the outputs of the two branches.
     branch_outputs = np.zeros((1, 2, _spec.N_OUTPUTS))
     branch_outputs[0, 0, [upper, lower, cd]] = [2.0, -1.0, 2.0]
     branch_outputs[0, 1, [upper, lower, cd]] = [-1.0, 2.0, 2.0]
-    monkeypatch.setattr(_core, "net_forward", lambda *args, **kwargs: branch_outputs)
+    monkeypatch.setattr(_core, "hidden_layers", lambda *args, **kwargs: branch_outputs)
 
     actual = _core.evaluate_fused(
         np.zeros((1, _spec.N_INPUTS)),
-        layer_weights_and_biases=[],
+        layer_weights_and_biases=[(np.eye(_spec.N_OUTPUTS), np.zeros(_spec.N_OUTPUTS))],
         input_distribution={
             "mean_inputs_scaled": np.zeros(_spec.N_INPUTS),
             "input_whitener_scaled": np.eye(_spec.N_INPUTS),

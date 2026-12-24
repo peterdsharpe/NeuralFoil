@@ -87,6 +87,14 @@ def flip_features(x: torch.Tensor, flip: _spec.LatentFlip) -> torch.Tensor:
     return x[..., indices] * signs
 
 
+def fused_output(
+    hidden: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, flip: _spec.LatentFlip
+) -> torch.Tensor:
+    """Apply the output layer to both symmetry branches, and average them."""
+    y, y_flipped = unstack_symmetry_branches(linear(hidden, weight, bias))
+    return (y + flip_features(y_flipped, flip)) / 2
+
+
 def squared_mahalanobis_distance(
     x: torch.Tensor, mean: torch.Tensor, whitener: torch.Tensor
 ) -> torch.Tensor:

@@ -44,6 +44,17 @@ def test_symbolic_evaluation_matches_numpy(include_boundary_layer):
         )
 
 
+def test_boundary_layer_costs_nothing_until_it_is_read():
+    """AeroSandbox asks for the boundary layer, and then uses a third of it at most."""
+    alpha = casadi.MX.sym("alpha", len(ALPHAS))
+    with_layer, without_layer = (
+        casadi.Function("CD", [alpha], [_aero(alpha, include_boundary_layer=include)["CD"]])
+        for include in (True, False)
+    )
+    assert with_layer.n_instructions() == without_layer.n_instructions()
+    assert with_layer.sz_w() == without_layer.sz_w()
+
+
 @pytest.mark.parametrize("symbol", [casadi.MX, casadi.SX], ids=["MX", "SX"])
 def test_symbolic_weights_of_several_airfoils_match_numpy(symbol):
     """CasADi indexes matrices linearly, so ``weights[i]`` is an element and not a row."""

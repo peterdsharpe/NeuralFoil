@@ -104,8 +104,8 @@ def test_residual_blocks_start_as_identities():
         torch.testing.assert_close(second_layer.weight, torch.zeros_like(second_layer.weight))
         torch.testing.assert_close(second_layer.bias, torch.zeros_like(second_layer.bias))
 
-    expected = net.net[-1](_backend_torch.squareplus(net.net[0](x)))
-    actual = _core.net_forward(x, layers, backend=_backend_torch)
+    expected = _backend_torch.squareplus(net.net[0](x))
+    actual = _core.hidden_layers(x, layers, backend=_backend_torch)
     torch.testing.assert_close(actual, expected)
 
 
