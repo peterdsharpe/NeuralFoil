@@ -83,27 +83,6 @@ dev = [
     "pytest>=7.0",
 ]
 
-# Until AeroSandbox 4.3.0 is on PyPI, develop with 4.2.12, without its requirement neuralfoil<0.4.
-# Then delete both of these, and run `uv lock --upgrade-package aerosandbox`.
-[tool.uv]
-override-dependencies = ["aerosandbox==4.2.12"]
-
-[[tool.uv.dependency-metadata]]
-name = "aerosandbox"
-version = "4.2.12"
-requires-dist = [
-    "casadi>=3.7.2",
-    "dill>=0.4.0",
-    "matplotlib>=3.10.7",
-    "numpy>=2.2.6",
-    "pandas>=2.3.3",
-    "scipy>=1.15.3",
-    "seaborn>=0.13.2",
-    "sortedcontainers>=2.4.0",
-    "tqdm>=4.67.1",
-]
-requires-python = ">=3.11"
-
 [tool.hatch.build.targets.wheel]
 packages = ["neuralfoil"]
 

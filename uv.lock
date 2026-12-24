@@ -19,23 +19,15 @@ resolution-markers = [
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
-[manifest]
-overrides = [{ name = "aerosandbox", specifier = "==4.2.12" }]
-
-[[manifest.dependency-metadata]]
-name = "aerosandbox"
-version = "4.2.12"
-requires-dist = ["casadi>=3.7.2", "dill>=0.4.0", "matplotlib>=3.10.7", "numpy>=2.2.6", "pandas>=2.3.3", "scipy>=1.15.3", "seaborn>=0.13.2", "sortedcontainers>=2.4.0", "tqdm>=4.67.1"]
-requires-python = ">=3.11"
-
 [[package]]
 name = "aerosandbox"
-version = "4.2.12"
+version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "casadi" },
     { name = "dill" },
     { name = "matplotlib" },
+    { name = "neuralfoil" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
@@ -45,9 +37,9 @@ dependencies = [
     { name = "sortedcontainers" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/d7/f031b11af82b7cea1bbc4fc74cfe66a861ba3a7b83ac6db5389e6cdf9fc1/aerosandbox-4.2.12.tar.gz", hash = "sha256:1040ddda04889883bc3b5f9cb187c30d1a8ad93f9b6349b182ac3c2616785140", size = 6202247, upload-time = "2026-12-23T19:05:24.441Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/68/16/ed45c605d09c5fcb141c1549267f00f3aece9c27daf48cbc1274522422cf/aerosandbox-4.3.0.tar.gz", hash = "sha256:46d75b74a16200ffb1f0eaf3c966c74e94df25ee303bc78df0e88bf9406e3769", size = 6672783, upload-time = "2026-12-24T16:26:21.31Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/af/33/59525ad118f8d8c46784c96e5fd522b8cdd058298eb163bbaaea1af4163e/aerosandbox-4.2.12-py3-none-any.whl", hash = "sha256:3cf0e1fbfb6cc08aa2ac6b22be215bbf540a09ba2fa7c7551cd899383d7a7a7a", size = 7049275, upload-time = "2026-12-23T19:05:22.594Z" },
+    { url = "https://files.pythonhosted.org/packages/a5/82/369f6dba35644bc10de448331e3fce5106f7b24ca112e5eb52155c187d07/aerosandbox-4.3.0-py3-none-any.whl", hash = "sha256:c9517d307aa350a83aa0dd07f763c616ffd888fa5a3b81255481cd2a1d842cee", size = 7577072, upload-time = "2026-12-24T16:26:19.084Z" },
 ]
 
 [[package]]

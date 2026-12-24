@@ -10,6 +10,8 @@ on:
   pull_request:
     branches:
       - '**'
+  schedule:
+    - cron: '0 7 * * 1'  # Mondays at 07:00 UTC, to test new releases of the dependencies
 
 jobs:
   inference-tests:
@@ -28,6 +30,49 @@ jobs:
       - name: Test with pytest
         run: |
           uv run --python ${{ matrix.python-version }} --extra test --no-dev pytest tests/inference
+
+  # The other jobs test the versions in `uv.lock`. A user gets the newest versions on PyPI, or can have
+  # versions as old as `pyproject.toml` allows. This matters most for AeroSandbox: NeuralFoil and
+  # AeroSandbox use each other, and neither limits the other one's version.
+  dependency-tests:
+    name: inference-tests (${{ matrix.versions }} dependencies)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { versions: oldest, python-version: '3.11', resolution: lowest-direct }
+          - { versions: newest, python-version: '3.14', resolution: highest }
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Install as a user would
+        run: |
+          uv venv --python ${{ matrix.python-version }}
+          uv pip install --resolution ${{ matrix.resolution }} ".[test]"
+          rm -r neuralfoil  # Otherwise, the tests would import this folder, not the installed package
+      - name: Test with pytest
+        run: |
+          .venv/bin/pytest tests/inference
+
+  # AeroSandbox's own tests, with this NeuralFoil. `publish` does not need them, because new networks can
+  # move results past the tolerances of these tests.
+  aerosandbox-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Install with the newest AeroSandbox
+        run: |
+          uv venv --python 3.14
+          uv pip install . "aerosandbox[test]"
+      - name: Test with pytest
+        run: |
+          .venv/bin/pytest --pyargs aerosandbox
 
   training-tests:
     runs-on: ubuntu-latest
@@ -76,7 +121,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [inference-tests, training-tests, integration-tests, lint]
+    needs: [inference-tests, dependency-tests, training-tests, integration-tests, lint]
     runs-on: ubuntu-latest
 
     steps:
@@ -86,6 +131,13 @@ jobs:
       - name: Build and publish
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        # PyPI refuses changed files for a version that it has, so stop if both files are there already.
         run: |
+          version=$(uv version --short)
+          files=$(curl --silent "https://pypi.org/pypi/neuralfoil/$version/json" | jq '.urls | length')
+          if [ "$files" = 2 ]; then
+            echo "NeuralFoil $version is already on PyPI."
+            exit
+          fi
           uv build
-          uv publish --check-url https://pypi.org/simple/neuralfoil/
+          uv publish --check-url https://pypi.org/simple/
