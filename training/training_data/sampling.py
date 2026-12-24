@@ -192,7 +192,7 @@ class AirfoilSampler:
         return params
 
     def sample_thick(self) -> np.ndarray:
-        """Very thick sections (wind turbine roots, struts): t/c up to ~50%."""
+        """Very thick sections (wind turbine roots, struts): median t/c ~30%, one in ten above ~60%."""
         params = self._parent_combination() + self._covariance_noise()
         params = self._scale_thickness(params, self.rng.uniform(1.5, 4.5))
         params[2 * self.n + 1] += self.rng.uniform(0, 0.02)  # blunt TE variety

@@ -144,6 +144,8 @@ def main(config: Config) -> None:
         )
     orphans = list(Path(config.directory).glob("*.inprogress"))
     print(f".inprogress orphans: {len(orphans)}")
+    unfinished = list(Path(config.directory).glob(".compacting-*"))
+    print(f"unfinished compactions, whose shards are not counted here: {len(unfinished)}")
 
 
 if __name__ == "__main__":

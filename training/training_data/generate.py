@@ -37,7 +37,8 @@ class Config:
     """Number of worker processes."""
 
     seed: int | None = None
-    """RNG seed; ``None`` gives each worker fresh entropy."""
+    """RNG seed; ``None`` gives each worker fresh entropy. The same seed gives the same cases again, so
+    do not use it twice for one folder, or on two machines."""
 
     max_cases_per_worker: int | None = None
     """Each case is one XFoil run (a batch of 7 alphas). Default: run until killed."""

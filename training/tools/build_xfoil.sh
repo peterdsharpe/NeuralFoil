@@ -9,8 +9,13 @@ mkdir -p "$WORKDIR" && cd "$WORKDIR"
 
 echo "=== Fetching XFoil source (Debian-patched: fixes vanilla 6.99 polar-format bugs) ==="
 POOL="https://archive.ubuntu.com/ubuntu/pool/universe/x/xfoil"
-[ -f xfoil_6.99.dfsg+1.orig.tar.gz ] || curl -fsSLO "$POOL/xfoil_6.99.dfsg+1.orig.tar.gz"
-[ -f xfoil_6.99.dfsg+1-3build1.debian.tar.xz ] || curl -fsSLO "$POOL/xfoil_6.99.dfsg+1-3build1.debian.tar.xz"
+for archive in xfoil_6.99.dfsg+1.orig.tar.gz xfoil_6.99.dfsg+1-3build1.debian.tar.xz; do
+    # Under another name first, so that a rerun does not keep an interrupted download.
+    if [ ! -f "$archive" ]; then
+        curl -fsSL "$POOL/$archive" -o "$archive.part"
+        mv "$archive.part" "$archive"
+    fi
+done
 sha256sum --check --quiet << 'SUMS'
 f5ece350981f35f7b5b4cef540c921ffad877b0942591efb88bad76cc08b597a  xfoil_6.99.dfsg+1.orig.tar.gz
 100a2907d106e53b1de223d37ec1b5fa3c5302c81c44483b2cdb7bf938ff4b16  xfoil_6.99.dfsg+1-3build1.debian.tar.xz

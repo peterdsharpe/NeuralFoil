@@ -100,8 +100,7 @@ def _transaction_age_s(claim_dir: Path) -> float:
 
 def _validate_output(path: Path, expected_rows: int) -> None:
     """Checks the Parquet footer and row count before claimed inputs can be deleted."""
-    pl.read_parquet_schema(path)
-    actual_rows = pl.scan_parquet(path).select(pl.len()).collect().item()
+    actual_rows = pl.scan_parquet(path, glob=False).select(pl.len()).collect().item()
     if actual_rows != expected_rows:
         raise RuntimeError(
             f"compacted output {path} has {actual_rows} rows; expected {expected_rows}"
@@ -223,17 +222,21 @@ def _release_uncommitted_transaction(claim_dir: Path, directory: Path) -> None:
     claim_dir.rmdir()
 
 
+def _recover_transaction(claim_dir: Path, directory: Path) -> None:
+    if (claim_dir / _COMMIT_MANIFEST).exists():
+        output = _finish_committed_transaction(claim_dir, directory)
+        print(f"finished committed transaction {claim_dir.name} -> {output.name}")
+    else:
+        _release_uncommitted_transaction(claim_dir, directory)
+        print(f"released uncommitted transaction {claim_dir.name}")
+
+
 def recover_stale_transactions(directory: Path, *, max_age_s: float = 3600) -> None:
     """Recovers stale compactions without losing or duplicating input rows."""
     for claim_dir in sorted(directory.glob(".compacting-*")):
         if not claim_dir.is_dir() or _transaction_age_s(claim_dir) <= max_age_s:
             continue
-        if (claim_dir / _COMMIT_MANIFEST).exists():
-            output = _finish_committed_transaction(claim_dir, directory)
-            print(f"finished committed transaction {claim_dir.name} -> {output.name}")
-        else:
-            _release_uncommitted_transaction(claim_dir, directory)
-            print(f"released uncommitted transaction {claim_dir.name}")
+        _recover_transaction(claim_dir, directory)
 
 
 def _new_transaction(directory: Path) -> tuple[str, Path, Path]:
@@ -245,41 +248,55 @@ def _new_transaction(directory: Path) -> tuple[str, Path, Path]:
     return transaction_id, claim_dir, inputs_dir
 
 
+def _read_shard(path: Path) -> pl.DataFrame:
+    try:
+        return pl.read_parquet(path, glob=False)
+    except Exception as error:
+        error.add_note(f"The shard that cannot be read is {path.name}.")
+        raise
+
+
 def _compact_group(config: Config, group: list[ShardCandidate]) -> Path | None:
     transaction_id, claim_dir, inputs_dir = _new_transaction(config.directory)
     claimed: list[Path] = []
     claimed_bytes = 0
 
-    with _heartbeat(claim_dir):
-        for candidate in group:
-            try:
-                target = inputs_dir / candidate.path.name
-                candidate.path.rename(target)
-            except FileNotFoundError:
-                continue  # another compactor claimed it first
-            claimed.append(target)
-            claimed_bytes += candidate.size
+    try:
+        with _heartbeat(claim_dir):
+            for candidate in group:
+                try:
+                    target = inputs_dir / candidate.path.name
+                    candidate.path.rename(target)
+                except FileNotFoundError:
+                    continue  # another compactor claimed it first
+                claimed.append(target)
+                claimed_bytes += candidate.size
 
-        if claimed:
-            merged = pl.concat([pl.read_parquet(path) for path in claimed], how="vertical")
-            staged_output = claim_dir / _STAGED_OUTPUT
-            merged.write_parquet(staged_output, compression="zstd")
-            _validate_output(staged_output, expected_rows=len(merged))
-            _fsync_file(staged_output)
-            output_name = f"{config.prefix}-compacted-{transaction_id}.parquet"
-            _write_commit_manifest(
-                claim_dir,
-                output_name=output_name,
-                input_names=[path.name for path in claimed],
-                row_count=len(merged),
-            )
+            if claimed:
+                merged = pl.concat([_read_shard(path) for path in claimed], how="vertical")
+                staged_output = claim_dir / _STAGED_OUTPUT
+                merged.write_parquet(staged_output, compression="zstd")
+                _validate_output(staged_output, expected_rows=len(merged))
+                _fsync_file(staged_output)
+                output_name = f"{config.prefix}-compacted-{transaction_id}.parquet"
+                _write_commit_manifest(
+                    claim_dir,
+                    output_name=output_name,
+                    input_names=[path.name for path in claimed],
+                    row_count=len(merged),
+                )
+        if not claimed:
+            inputs_dir.rmdir()
+            _remove_transaction_metadata(claim_dir)
+            return None
 
-    if not claimed:
-        inputs_dir.rmdir()
-        _remove_transaction_metadata(claim_dir)
-        return None
+        output = _finish_committed_transaction(claim_dir, config.directory)
+    except BaseException:  # Ctrl+C included
+        # Recover now: until the next recovery, training would not see the claimed rows.
+        if claim_dir.exists():
+            _recover_transaction(claim_dir, config.directory)
+        raise
 
-    output = _finish_committed_transaction(claim_dir, config.directory)
     print(
         f"compacted {len(claimed)} shards ({claimed_bytes / 1e6:.0f} MB) "
         f"-> {output.name} ({output.stat().st_size / 1e6:.0f} MB)"
@@ -322,6 +339,11 @@ def main(config: Config) -> None:
                 break
         if group_bytes < config.target_bytes:
             print(f"done: {len(candidates)} small shards remain (below one target's worth)")
+            if unfinished := list(config.directory.glob(".compacting-*")):
+                print(
+                    f"Other compactions that still hold shards: {len(unfinished)}. If one was killed, "
+                    f"run this again {config.stale_after_s / 60:.0f} minutes later to recover them."
+                )
             return
         _compact_group(config, group)
 
