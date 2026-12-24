@@ -8,16 +8,17 @@ resolution-markers = [
 ]
 
 [manifest]
+overrides = [{ name = "aerosandbox", specifier = "==4.2.12" }]
 
 [[manifest.dependency-metadata]]
 name = "aerosandbox"
-version = "4.2.10"
+version = "4.2.12"
 requires-dist = ["casadi>=3.7.2", "dill>=0.4.0", "matplotlib>=3.10.7", "numpy>=2.2.6", "pandas>=2.3.3", "scipy>=1.15.3", "seaborn>=0.13.2", "sortedcontainers>=2.4.0", "tqdm>=4.67.1"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [[package]]
 name = "aerosandbox"
-version = "4.2.10"
+version = "4.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "casadi" },
@@ -32,9 +33,9 @@ dependencies = [
     { name = "sortedcontainers" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/12/02ffe5a802843bc8c97c664f1d1de2ed51739c4a4312ca43c5b5237c5001/aerosandbox-4.2.10.tar.gz", hash = "sha256:bac51fd45773d21d2b76848b8fc366f7ce0a2d9f3c128f91a13040ee9a499323", size = 6193312, upload-time = "2026-07-05T14:53:24.225Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/d7/f031b11af82b7cea1bbc4fc74cfe66a861ba3a7b83ac6db5389e6cdf9fc1/aerosandbox-4.2.12.tar.gz", hash = "sha256:1040ddda04889883bc3b5f9cb187c30d1a8ad93f9b6349b182ac3c2616785140", size = 6202247, upload-time = "2026-12-23T19:05:24.441Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/86/c0c71c27ac4deef5c6a9bb0c5c1c51da36a6e7b8b7ed2d3c45944fd306ef/aerosandbox-4.2.10-py3-none-any.whl", hash = "sha256:42f4b5b4a67f828f8b893033baa909384c3d7bc3be700d5b3c55ab6a18c1f35d", size = 7038573, upload-time = "2026-07-05T14:53:22.127Z" },
+    { url = "https://files.pythonhosted.org/packages/af/33/59525ad118f8d8c46784c96e5fd522b8cdd058298eb163bbaaea1af4163e/aerosandbox-4.2.12-py3-none-any.whl", hash = "sha256:3cf0e1fbfb6cc08aa2ac6b22be215bbf540a09ba2fa7c7551cd899383d7a7a7a", size = 7049275, upload-time = "2026-12-23T19:05:22.594Z" },
 ]
 
 [[package]]
@@ -1931,7 +1932,7 @@ training = [
 
 [package.metadata]
 requires-dist = [
-    { name = "aerosandbox", specifier = ">=4.2.7" },
+    { name = "aerosandbox", specifier = ">=4.3.0" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0" },
 ]

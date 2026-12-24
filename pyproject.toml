@@ -46,9 +46,9 @@ classifiers = [
 
 dependencies = [
     "numpy>=1.26",
-    # AeroSandbox caps its NeuralFoil version. A cap here as well would leave no installable pair
-    # until both projects had released again.
-    "aerosandbox>=4.2.7",
+    # The first AeroSandbox that accepts NeuralFoil 0.4. Do not add an upper limit here, or on
+    # NeuralFoil in AeroSandbox: each project could then release only together with the other.
+    "aerosandbox>=4.3.0",
 ]
 
 [project.optional-dependencies]
@@ -83,12 +83,14 @@ dev = [
     "pytest>=7.0",
 ]
 
-# The released versions of AeroSandbox require neuralfoil<0.4, so `uv lock` would find no solution for
-# a checkout of 0.4. This repeats the other requirements of the locked version. Remove it once an
-# AeroSandbox release accepts 0.4.
+# Until AeroSandbox 4.3.0 is on PyPI, develop with 4.2.12, without its requirement neuralfoil<0.4.
+# Then delete both of these, and run `uv lock --upgrade-package aerosandbox`.
+[tool.uv]
+override-dependencies = ["aerosandbox==4.2.12"]
+
 [[tool.uv.dependency-metadata]]
 name = "aerosandbox"
-version = "4.2.10"
+version = "4.2.12"
 requires-dist = [
     "casadi>=3.7.2",
     "dill>=0.4.0",
@@ -100,7 +102,7 @@ requires-dist = [
     "sortedcontainers>=2.4.0",
     "tqdm>=4.67.1",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 [tool.hatch.build.targets.wheel]
 packages = ["neuralfoil"]

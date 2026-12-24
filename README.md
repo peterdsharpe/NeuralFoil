@@ -24,8 +24,6 @@ NeuralFoil is [~30x faster than XFoil for a single analysis, and ~1000x faster f
 pip install neuralfoil
 ```
 
-(This installs NeuralFoil 0.3. The version described here, 0.4, [is not on PyPI yet](#installation).)
-
 ![input-output diagram](./media/io_diagram/neuralfoil_io.png)
 
 (The above figure is an excerpt from the [author's PhD thesis](#citing-neuralfoil))
@@ -196,16 +194,14 @@ Validation cases for all three features are given in the [NeuralFoil whitepaper]
 
 ## Installation
 
-[Install from PyPI](https://pypi.org/project/NeuralFoil/) with `pip install neuralfoil`.
-
-This branch is the development version of NeuralFoil 0.4. The released versions of AeroSandbox require `neuralfoil<0.4`, so `pip` cannot install the two together yet. To try it, run `git clone -b develop https://github.com/peterdsharpe/NeuralFoil`, then `uv sync --no-dev` in that folder, and run your script with `uv run --no-dev python`; the examples above and AeroSandbox's `get_aero_from_neuralfoil()` methods then work.
+[Install from PyPI](https://pypi.org/project/NeuralFoil/) with `pip install neuralfoil`. To upgrade from NeuralFoil 0.3, use `pip install --upgrade neuralfoil`; this also upgrades AeroSandbox, since NeuralFoil 0.4 needs AeroSandbox 4.3 or later.
 
 <a name="dependencies-question"></a>
 To run models, NeuralFoil currently requires minimal dependencies:
 
 * Python 3.11+
 * [NumPy](https://numpy.org/)
-* [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) 4.2.7+ (see the note above)
+* [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) 4.3+ (installed automatically)
 
 ## Geometry Parameterization and Training Data
 
