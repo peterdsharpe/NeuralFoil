@@ -109,7 +109,7 @@ class Config:
             "checkpoint_every",
             "theta_denominator_floor",
         ):
-            if getattr(self, name) <= 0:
+            if not 0 < getattr(self, name) < math.inf:  # NaN also fails
                 raise ValueError(f"{name} must be positive, got {getattr(self, name)!r}")
         if self.n_residual_blocks < 0:
             raise ValueError(
@@ -119,10 +119,15 @@ class Config:
             raise ValueError(f"max_rows must be positive or None, got {self.max_rows!r}")
         if self.seed < 0:
             raise ValueError(f"seed must be non-negative, got {self.seed!r}")
-        if self.lr is not None and self.lr <= 0:
+        if self.lr is not None and not 0 < self.lr < math.inf:
             raise ValueError(f"lr must be positive, got {self.lr!r}")
         if not 0 < self.warmup_fraction < 1:
             raise ValueError(f"warmup_fraction must be between 0 and 1, got {self.warmup_fraction}")
+        if self.steps * self.warmup_fraction == 1:
+            raise ValueError(
+                "steps * warmup_fraction must not be exactly 1, where PyTorch's OneCycleLR divides "
+                "by zero: change one of them slightly"
+            )
         if self.weight_decay < 0:
             raise ValueError(f"weight_decay must be non-negative, got {self.weight_decay!r}")
 
@@ -266,7 +271,7 @@ def _setup_mlflow(config: Config):
         return None
     import mlflow
 
-    uri = config.mlflow_tracking_uri or f"file:{(config.run_dir / 'mlruns').resolve()}"
+    uri = config.mlflow_tracking_uri or (config.run_dir / "mlruns").resolve().as_uri()
     # MLflow 3 requires an explicit opt-in for its local file store.
     if uri.startswith("file:") or "://" not in uri:
         os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
@@ -332,6 +337,17 @@ def make_schedulers(
     ]
 
 
+def _lr_schedule(
+    optimizers: list[torch.optim.Optimizer],
+    schedulers: list[torch.optim.lr_scheduler.OneCycleLR],
+) -> list:
+    """The settings of the schedule, which loading a checkpoint replaces."""
+    return [
+        (scheduler._schedule_phases, optimizer.param_groups[0]["max_lr"])
+        for optimizer, scheduler in zip(optimizers, schedulers, strict=True)
+    ]
+
+
 def main(config: Config) -> None:
     ddp = "RANK" in os.environ
     if ddp:
@@ -367,6 +383,8 @@ def main(config: Config) -> None:
 
     if is_main:
         config.run_dir.mkdir(parents=True, exist_ok=True)
+        if not config.resume:
+            (config.run_dir / "DONE").unlink(missing_ok=True)
         print(
             f"world_size={world_size} precision={config.precision} | "
             f"global_batch_size={config.global_batch_size} "
@@ -463,10 +481,18 @@ def main(config: Config) -> None:
     optimizers = make_optimizers(net, config)
     schedulers = make_schedulers(optimizers, config)
     if checkpoint is not None:
+        lr_schedule = _lr_schedule(optimizers, schedulers)
         for optimizer, state in zip(optimizers, checkpoint["optimizer_state_dicts"], strict=True):
             optimizer.load_state_dict(state)
         for scheduler, state in zip(schedulers, checkpoint["scheduler_state_dicts"], strict=True):
             scheduler.load_state_dict(state)
+        if _lr_schedule(optimizers, schedulers) != lr_schedule:
+            raise SystemExit(
+                f"--resume continues the learning-rate schedule of {config.run_dir}, with "
+                f"{schedulers[0].total_steps} steps and a peak of "
+                f"{optimizers[0].param_groups[0]['max_lr']:.3g}. Use the same --steps, --lr, "
+                "--global-batch-size, and --warmup-fraction."
+            )
         scaler.load_state_dict(checkpoint["scaler_state_dict"])
         if is_main:
             print(
@@ -536,8 +562,10 @@ def main(config: Config) -> None:
                 t_last, rows_since = time.time(), 0
 
             if is_main and step % config.val_every == 0 and len(x_val):
-                with torch.no_grad(), autocast():
-                    y_pred = net(x_val)
+                # Not in the training precision: rounding to bf16 changes the outputs by about as
+                # much as the error of a good model.
+                with torch.no_grad():
+                    y_pred = torch.cat([net(part) for part in x_val.split(65_536)])
                     val_loss = loss_function(y_pred, y_val, loss_weights)
                     mae = torch.nanmean(torch.abs(y_pred - y_val), dim=0)
                 CL_index = _spec.OUTPUT_SLICES[("CL",)].start
@@ -591,7 +619,7 @@ def main(config: Config) -> None:
         )
         difference = crosscheck_against_numpy_core(net, artifact_path, arrays["x_train"][:256])
         print(f"exported {artifact_path}; numpy-core crosscheck max|diff| = {difference:.3g}")
-        if difference >= 1e-8:
+        if not difference < 1e-8:
             raise RuntimeError(
                 f"Trained Torch model and NumPy inference core differ by {difference:.3g}"
             )

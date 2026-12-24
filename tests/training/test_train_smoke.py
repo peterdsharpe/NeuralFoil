@@ -1,5 +1,6 @@
 """Exercise training, checkpoint/resume, export, sharding, and optimization."""
 
+import re
 import zipfile
 from dataclasses import replace
 
@@ -49,6 +50,23 @@ def _config(tmp_path, **overrides):
     return train.Config(**kwargs)
 
 
+class _SimulatedInterruption(Exception):
+    pass
+
+
+def _interrupt_after_first_checkpoint(config, monkeypatch) -> None:
+    save_checkpoint = train.save_checkpoint
+
+    def save_and_stop(*args, **kwargs):
+        save_checkpoint(*args, **kwargs)
+        raise _SimulatedInterruption
+
+    monkeypatch.setattr(train, "save_checkpoint", save_and_stop)
+    with pytest.raises(_SimulatedInterruption):
+        train.main(config)
+    monkeypatch.setattr(train, "save_checkpoint", save_checkpoint)
+
+
 def _checkpoint_step(run_dir) -> int:
     ckpt = torch.load(run_dir / "checkpoint.pth", map_location="cpu", weights_only=True)
     return int(ckpt["step"])
@@ -76,21 +94,8 @@ def test_train_export_and_resume(tmp_path, capsys, monkeypatch):
     """Resume an interrupted run and treat a completed resume as a no-op."""
     _write_synthetic_dataset(tmp_path / "data")
     run_dir = tmp_path / "run"
-
-    original_save_checkpoint = train.save_checkpoint
-
-    class SimulatedInterruption(Exception):
-        pass
-
-    def interrupt_after_checkpoint(*args, **kwargs):
-        original_save_checkpoint(*args, **kwargs)
-        if kwargs["step"] == 10:
-            raise SimulatedInterruption
-
-    monkeypatch.setattr(train, "save_checkpoint", interrupt_after_checkpoint)
-    with pytest.raises(SimulatedInterruption):
-        train.main(_config(tmp_path))
-    monkeypatch.setattr(train, "save_checkpoint", original_save_checkpoint)
+    _interrupt_after_first_checkpoint(_config(tmp_path), monkeypatch)
+    assert _checkpoint_step(run_dir) == 10
 
     train.main(_config(tmp_path, resume=True))
     assert "TRAINING RUN COMPLETE" in capsys.readouterr().out
@@ -125,21 +130,9 @@ def test_resumed_run_equals_an_uninterrupted_one(tmp_path, monkeypatch):
     straight = _config(tmp_path, run_dir=tmp_path / "straight", global_batch_size=128)
     train.main(straight)
 
-    save_checkpoint = train.save_checkpoint
-
-    class SimulatedInterruption(Exception):
-        pass
-
-    def interrupt_after_checkpoint(*args, **kwargs):
-        save_checkpoint(*args, **kwargs)
-        raise SimulatedInterruption
-
     interrupted = _config(tmp_path, run_dir=tmp_path / "interrupted", global_batch_size=128)
-    monkeypatch.setattr(train, "save_checkpoint", interrupt_after_checkpoint)
-    with pytest.raises(SimulatedInterruption):
-        train.main(interrupted)
+    _interrupt_after_first_checkpoint(interrupted, monkeypatch)
     assert _checkpoint_step(interrupted.run_dir) == 10
-    monkeypatch.setattr(train, "save_checkpoint", save_checkpoint)
     train.main(replace(interrupted, resume=True))
 
     with (
@@ -172,10 +165,11 @@ def test_input_mean_is_accumulated_in_double_precision(tmp_path, monkeypatch):
     """Many values near one overwhelm a float32 running sum."""
     _write_synthetic_dataset(tmp_path / "data", n_cases=4, alphas=1)
     x = np.full((500_000, _spec.N_INPUTS), 0.97827, dtype=np.float32)
+    x[-1] = 0  # Each input must vary
     monkeypatch.setattr(dataset, "encode_input_tree", lambda tree: x)
     monkeypatch.setattr(dataset, "_scaled_xy", lambda frame: (x[:1], x[:1]))
     mean = dataset.load_arrays(tmp_path / "data")["mean_inputs"]
-    np.testing.assert_allclose(mean, x[0].astype(np.float64), rtol=1e-9)
+    np.testing.assert_allclose(mean, x[0].astype(np.float64) * (1 - 1 / len(x)), rtol=1e-9)
 
 
 def test_dataset_sharding_and_distribution(tmp_path):
@@ -287,3 +281,99 @@ def test_zero_residual_blocks_use_adamw_only(tmp_path):
     }
     assert optimized == {id(parameter) for parameter in net.parameters()}
     assert len(train.make_schedulers(optimizers, config)) == 1
+
+
+def test_diverged_run_is_not_complete(tmp_path):
+    _write_synthetic_dataset(tmp_path / "data")
+    with pytest.raises(ValueError, match="not finite"):
+        train.main(_config(tmp_path, steps=60, lr=1e6))
+    assert not (tmp_path / "run" / "DONE").exists()
+
+
+@pytest.mark.parametrize("change", [{"steps": 40}, {"lr": 1e-5}, {"warmup_fraction": 0.3}])
+def test_resume_refuses_another_schedule(tmp_path, monkeypatch, change):
+    """The schedule of the checkpoint would win, without a word or with a crash at its end."""
+    _write_synthetic_dataset(tmp_path / "data")
+    _interrupt_after_first_checkpoint(_config(tmp_path), monkeypatch)
+    checkpoint = (tmp_path / "run" / "checkpoint.pth").read_bytes()
+    with pytest.raises(SystemExit, match="schedule"):
+        train.main(_config(tmp_path, resume=True, **change))
+    assert (tmp_path / "run" / "checkpoint.pth").read_bytes() == checkpoint
+    train.main(_config(tmp_path, resume=True))
+
+
+def test_new_run_in_a_folder_with_an_old_marker_can_be_resumed(tmp_path, monkeypatch):
+    _write_synthetic_dataset(tmp_path / "data")
+    config = _config(tmp_path)
+    train.main(config)
+    (config.run_dir / "checkpoint.pth").unlink()
+    _interrupt_after_first_checkpoint(config, monkeypatch)
+    train.main(replace(config, resume=True))
+    assert _checkpoint_step(config.run_dir) == 20
+
+
+def test_validation_does_not_include_rounding_of_the_training_precision(tmp_path, capsys):
+    """In bf16, rounding changes the outputs by about as much as the error of a good model."""
+    _write_synthetic_dataset(tmp_path / "data")
+    config = _config(tmp_path, precision="bf16", steps=20, val_every=20)
+    train.main(config)
+    shown = float(re.search(r"val loss (\S+)", capsys.readouterr().out)[1])
+
+    arrays = dataset.load_arrays(config.data_dir)
+    net = Net(
+        torch.tensor(arrays["mean_inputs"], dtype=torch.float32),
+        torch.tensor(arrays["cov_inputs"]),
+        n_residual_blocks=config.n_residual_blocks,
+        width=config.width,
+    )
+    checkpoint = torch.load(config.run_dir / "checkpoint.pth", weights_only=True)
+    net.load_state_dict(checkpoint["model_state_dict"])
+    with torch.no_grad():
+        expected = train.loss_function(
+            net(torch.from_numpy(arrays["x_test"])),
+            torch.from_numpy(arrays["y_test"]),
+            train.make_loss_weights(),
+        ).item()
+    assert shown == pytest.approx(expected, rel=1e-5)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"steps": 10, "warmup_fraction": 0.1},
+        {"theta_denominator_floor": float("nan")},
+        {"theta_denominator_floor": float("inf")},
+        {"lr": float("nan")},
+    ],
+)
+def test_settings_that_would_fail_later_are_refused(tmp_path, settings):
+    with pytest.raises(ValueError, match=next(reversed(settings))):
+        _config(tmp_path, **settings)
+
+
+@pytest.mark.parametrize("floor", [0.0, float("nan")])
+def test_export_refuses_a_theta_floor_that_inference_refuses(tmp_path, floor):
+    _write_synthetic_dataset(tmp_path / "data")
+    train.main(_config(tmp_path, steps=5))
+    output = tmp_path / "model.npz"
+    with pytest.raises(ValueError, match="floor"):
+        export.export_checkpoint(
+            tmp_path / "run" / "checkpoint.pth", output, theta_denominator_floor=floor
+        )
+    assert not output.exists()
+
+
+def test_input_that_never_varies_is_named(tmp_path):
+    _write_synthetic_dataset(tmp_path / "data")
+    path = tmp_path / "data" / "data-00000.parquet"
+    inputs = pl.col("inputs").struct.with_fields(mach=pl.lit(0.0, pl.Float32))
+    pl.read_parquet(path).with_columns(inputs).write_parquet(path)
+    with pytest.raises(ValueError, match="mach"):
+        dataset.load_arrays(tmp_path / "data")
+
+
+def test_folder_names_with_special_characters(tmp_path):
+    tmp_path = tmp_path / "a [1] b%20c"
+    _write_synthetic_dataset(tmp_path / "data")
+    train.main(_config(tmp_path, steps=5, mlflow_experiment="test"))
+    assert any((tmp_path / "run" / "mlruns").iterdir())

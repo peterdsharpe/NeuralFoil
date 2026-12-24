@@ -98,6 +98,12 @@ def load_arrays(
     x_sample = encode_input_tree(extract_tree(sample, "inputs", _spec.SCHEMA.inputs)).astype(
         np.float32
     )
+    varies = np.ptp(x_sample, axis=0) > 0
+    if constant := [key for key, column in _spec.INPUT_SLICES.items() if not varies[column].all()]:
+        raise ValueError(
+            "Each input must vary in the training data, because the model measures how far a case is "
+            f"from the data. Constant: {', '.join('.'.join(key) for key in constant)}."
+        )
     # A float32 running sum over millions of rows would lose the low bits of the mean.
     mean_inputs = x_sample.mean(axis=0, dtype=np.float64)
     cov_inputs = np.cov(x_sample, rowvar=False)

@@ -7,7 +7,8 @@ import pytest
 import torch
 
 from neuralfoil import _backend_numpy, _backend_torch, _core, _spec
-from training.model import Net
+from neuralfoil._artifact import _add_fused_confidence_distribution
+from training.model import Net, _whitener_from_covariance
 
 N_RESIDUAL_BLOCKS = 2
 WIDTH = 16
@@ -239,3 +240,29 @@ def test_mahalanobis_is_stable_under_mixed_precision(autocast_dtype, distributio
     x_tensor.grad = None
     actual_fused[:, 0].mean().backward()
     assert torch.all(torch.isfinite(x_tensor.grad))
+
+
+def test_fused_confidence_distance_keeps_its_precision():
+    """In data within 5 degrees of zero, cos(alpha) and 1 - cos(alpha)^2 are nearly the same input."""
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((5_000, _spec.N_INPUTS))
+    alpha = np.deg2rad(rng.uniform(-5, 5, len(x)))
+    x[:, _spec.INPUT_SLICES[("alpha",)]] = np.stack(
+        [np.sin(2 * alpha), np.cos(alpha), 1 - np.cos(alpha) ** 2], axis=1
+    )
+    whitener = _whitener_from_covariance(torch.from_numpy(np.cov(x, rowvar=False))).numpy()
+    base = {"mean_inputs_scaled": x.mean(axis=0), "input_whitener_scaled": whitener}
+    fused = _add_fused_confidence_distribution(base)
+
+    def distance(x, mean, whitener):
+        return np.sum(((x - mean) @ whitener.T) ** 2, axis=1)
+
+    x_flipped = x @ _spec.INPUT_FLIP_MATRIX
+    expected = (distance(x, *base.values()) + distance(x_flipped, *base.values())) / 2
+    actual = (
+        distance(
+            x, fused["confidence_mean_inputs_scaled"], fused["confidence_input_whitener_scaled"]
+        )
+        + fused["confidence_distance_offset"]
+    )
+    np.testing.assert_allclose(actual, expected, rtol=1e-9)

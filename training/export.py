@@ -16,6 +16,8 @@ PACKAGE_MODEL_DIR = Path(__file__).parent.parent / "neuralfoil" / "models"
 def export_checkpoint(
     checkpoint_path: Path, output_path: Path, *, theta_denominator_floor: float
 ) -> None:
+    if not 0 < theta_denominator_floor < np.inf:
+        raise ValueError(f"The theta floor must be positive, got {theta_denominator_floor}.")
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     state = checkpoint["model_state_dict"]
     layer_indices = sorted(int(key.split(".")[1]) for key in state if key.endswith(".weight"))
@@ -30,6 +32,10 @@ def export_checkpoint(
         "format_version": np.asarray(ARTIFACT_FORMAT_VERSION),
         "theta_denominator_floor": np.asarray(theta_denominator_floor),
     }
+    if not all(np.isfinite(array).all() for array in arrays.values()):
+        raise ValueError(
+            f"{checkpoint_path} has values that are not finite: the training diverged."
+        )
     np.savez(output_path, **arrays)
 
 

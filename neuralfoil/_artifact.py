@@ -32,19 +32,19 @@ def _add_fused_confidence_distribution(
     """Precompute the symmetry-averaged confidence distance."""
     mean = distribution["mean_inputs_scaled"].astype(np.float64, copy=False)
     whitener = distribution["input_whitener_scaled"].astype(np.float64, copy=False)
-    precision = whitener.T @ whitener
-    flip = _spec.INPUT_FLIP_MATRIX
 
-    fused_precision = (precision + flip @ precision @ flip.T) / 2
-    fused_linear = (precision @ mean + flip @ precision @ mean) / 2
-    fused_mean = np.linalg.solve(fused_precision, fused_linear)
-    fused_whitener = np.linalg.cholesky(fused_precision).T
-    offset = mean @ precision @ mean - fused_mean @ fused_precision @ fused_mean
+    # The average over x and its flipped copy is |A x - b|^2 = |R (x - fused_mean)|^2 + offset. The QR
+    # decomposition avoids A.T @ A, which would lose half of the digits.
+    A = np.concatenate((whitener, whitener @ _spec.INPUT_FLIP_MATRIX.T)) / np.sqrt(2)
+    b = np.tile(whitener @ mean, 2) / np.sqrt(2)
+    Q, R = np.linalg.qr(A)
+    fused_mean = np.linalg.solve(R, Q.T @ b)
+    offset = np.sum((b - A @ fused_mean) ** 2)
 
     return {
         **distribution,
         "confidence_mean_inputs_scaled": fused_mean,
-        "confidence_input_whitener_scaled": fused_whitener,
+        "confidence_input_whitener_scaled": R,
         "confidence_distance_offset": np.asarray(offset),
     }
 

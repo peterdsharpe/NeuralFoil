@@ -61,10 +61,10 @@ class ShardWriter:
 
 def scan_dataset(directory: Path | str, prefix: str = "data") -> pl.LazyFrame:
     """Lazily scan a directory of canonical Parquet shards."""
-    pattern = Path(directory) / f"{prefix}*.parquet"
-    if not any(Path(directory).glob(f"{prefix}*.parquet")):
-        raise FileNotFoundError(f"No dataset shards matching {pattern}.")
-    return pl.scan_parquet(pattern)
+    shards = sorted(Path(directory).glob(f"{prefix}*.parquet"))
+    if not shards:
+        raise FileNotFoundError(f"No dataset shards matching {Path(directory) / prefix}*.parquet.")
+    return pl.scan_parquet(shards, glob=False)
 
 
 def _validate_keys(
