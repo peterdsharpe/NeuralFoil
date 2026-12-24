@@ -1,8 +1,6 @@
 import numpy as np
-import numba
 
 
-@numba.njit
 def advance_window(window, n):
     if n >= len(window):
         return np.random.randn(len(window))
@@ -13,7 +11,6 @@ def advance_window(window, n):
     return window
 
 
-@numba.njit
 def patience_runtime_sample(patience=50, max_trials=1000):
     window = np.random.randn(patience)
     start_shift = np.argmin(window)
@@ -30,7 +27,6 @@ def patience_runtime_sample(patience=50, max_trials=1000):
             i += 1
 
 
-@numba.njit
 def patience_runtime_distribution(n_samples=1000, patience=50, max_trials=1000):
     return np.array(
         [
