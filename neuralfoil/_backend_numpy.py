@@ -190,8 +190,11 @@ def fused_output(hidden: Array, weight: Array, bias: Array, flip: _spec.LatentFl
         flipped_bias = bias[flip.indices] * flip.signs
         return concatenate_features(
             [
-                linear(branch, weight[field], bias[field]) / 2
-                + linear(flipped_branch, flipped_weight[field], flipped_bias[field]) / 2
+                (
+                    linear(branch, weight[field], bias[field])
+                    + linear(flipped_branch, flipped_weight[field], flipped_bias[field])
+                )
+                / 2
                 for field in _spec.OUTPUT_SLICES.values()
                 if field.stop <= len(bias)
             ]
