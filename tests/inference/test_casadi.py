@@ -1,5 +1,6 @@
 """Test CasADi values and derivatives against the NumPy path."""
 
+import aerosandbox as asb
 import casadi
 import numpy as np
 import pytest
@@ -109,3 +110,81 @@ def test_symbolic_gradients_match_finite_differences(key_path, alpha_0):
     finite_difference = (forward - backward) / (2 * step)
 
     np.testing.assert_allclose(float(derivative(alpha_0)), finite_difference, rtol=1e-4, atol=1e-9)
+
+
+CONDITIONS = {
+    "alpha": [-4.0, 2.0, 9.0],
+    "Re": [2e5, 1e6, 5e6],
+    "mach": [0.0, 0.2, 0.4],
+    "n_crit": [5.0, 9.0, 11.0],
+    "xtr_upper": [0.3, 0.6, 1.0],
+    "xtr_lower": [0.2, 1.0, 0.7],
+}
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        lambda x: x,
+        lambda x: x.T,
+        casadi.vertsplit,
+        lambda x: tuple(casadi.vertsplit(x)),
+        lambda x: np.array(casadi.vertsplit(x), dtype=object),
+    ],
+    ids=["column", "row", "list", "tuple", "object array"],
+)
+@pytest.mark.parametrize("name", CONDITIONS)
+def test_symbolic_conditions_match_numpy(name, arrange):
+    """Doubling a list repeats it, so ``2 * alpha`` must not see a list of symbols."""
+    conditions = {"alpha": 2.0, "Re": RE} | {name: CONDITIONS[name]}
+    numeric = nf.get_aero_from_kulfan_parameters(KULFAN, **conditions, model_size=MODEL_SIZE)
+
+    x = casadi.MX.sym("x", 3)
+    symbolic = nf.get_aero_from_kulfan_parameters(
+        KULFAN, **conditions | {name: arrange(x)}, model_size=MODEL_SIZE
+    )
+    for key in ("CL", "CD", "CM"):
+        value = casadi.Function("value", [x], [symbolic[key]])(CONDITIONS[name])
+        np.testing.assert_allclose(np.ravel(value), numeric[key], rtol=1e-10)
+
+
+@pytest.mark.parametrize("name", CONDITIONS)
+def test_numeric_casadi_values_match_numpy(name):
+    for value in (CONDITIONS[name][1], CONDITIONS[name]):
+        conditions = {"alpha": 2.0, "Re": RE} | {name: value}
+        expected = nf.get_aero_from_kulfan_parameters(KULFAN, **conditions, model_size=MODEL_SIZE)
+        aero = nf.get_aero_from_kulfan_parameters(
+            KULFAN, **conditions | {name: casadi.DM(value)}, model_size=MODEL_SIZE
+        )
+        for key in ("CL", "CD", "CM"):
+            np.testing.assert_array_equal(aero[key], expected[key])
+
+
+def test_kulfan_airfoil_with_symbolic_weights():
+    weights = casadi.MX.sym("weights", 8)
+    airfoil = asb.KulfanAirfoil(**KULFAN | {"upper_weights": weights})
+    CL = nf.get_aero_from_airfoil(airfoil, alpha=2.0, Re=RE, model_size=MODEL_SIZE)["CL"]
+    numeric = nf.get_aero_from_kulfan_parameters(KULFAN, alpha=2.0, Re=RE, model_size=MODEL_SIZE)
+    value = casadi.Function("CL", [weights], [CL])(KULFAN["upper_weights"])
+    np.testing.assert_allclose(float(value), numeric["CL"], rtol=1e-10)
+
+
+def test_symbolic_shape_gradient_matches_finite_differences():
+    def drag(upper_weights):
+        return nf.get_aero_from_kulfan_parameters(
+            KULFAN | {"upper_weights": upper_weights}, alpha=2.0, Re=RE, model_size=MODEL_SIZE
+        )["CD"]
+
+    weights = casadi.MX.sym("weights", 8)
+    gradient = casadi.Function("gradient", [weights], [casadi.jacobian(drag(weights), weights)])
+
+    # One case per weight, each with a step in that weight.
+    step = 1e-5
+    steps = step * np.eye(8)
+    forward = drag((KULFAN["upper_weights"] + steps).T)
+    backward = drag((KULFAN["upper_weights"] - steps).T)
+    finite_difference = (forward - backward) / (2 * step)
+
+    np.testing.assert_allclose(
+        np.ravel(gradient(KULFAN["upper_weights"])), finite_difference, rtol=1e-4
+    )

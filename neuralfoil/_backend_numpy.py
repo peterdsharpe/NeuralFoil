@@ -90,16 +90,38 @@ def squareplus(x: Array) -> Array:
     return np.where(x >= 0, 0.5 * (x + root), 0.5 / negative_denominator)
 
 
+_SHAPE_ERROR = "Each input must be a scalar or one-dimensional, with one value per case."
+
+
 def asarray(x: Array) -> Array:
-    """Copy numeric inputs, lists included, to arrays; leave CasADi values alone."""
-    return x if _is_casadi_type(x) else np.array(x)
+    """Copy a scalar or one value per case, lists included, to an array, or to a CasADi column."""
+    if _is_casadi_type(x):
+        import casadi
+
+        if isinstance(x, (list, tuple, np.ndarray)):
+            n_values = len(x)
+            try:
+                x = casadi.vertcat(*x)
+            except NotImplementedError as error:  # Nested lists or arrays
+                raise ValueError(_SHAPE_ERROR) from error
+        else:
+            n_values, x = x.numel(), x.T if x.shape[0] == 1 else x
+        is_vector = x.shape == (n_values, 1)
+        if isinstance(x, casadi.DM):  # Numbers, not symbols
+            x = np.squeeze(x.full())
+    else:
+        x = np.array(x)
+        is_vector = x.ndim <= 1
+    if not is_vector:
+        raise ValueError(_SHAPE_ERROR)
+    return x
 
 
 def rows(x: Array) -> tuple[Array, ...]:
     """Split the leading axis. Indexing a CasADi matrix with ``x[i]`` is linear, not by row."""
     if type(x).__module__.startswith("casadi"):
         x = x.T if x.shape[0] == 1 else x  # CasADi vectors can also be rows
-        return tuple(x[i, :].T for i in range(x.shape[0]))
+        return tuple(asarray(x[i, :]) for i in range(x.shape[0]))
     return tuple(map(asarray, x))
 
 

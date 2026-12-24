@@ -76,8 +76,10 @@ def test_old_boundary_layer_keys_describe_the_original_call():
     """Without include_boundary_layer=True, they are computed only when they are read."""
     alpha = ALPHA.copy()
     kulfan = {key: np.array(value) for key, value in KULFAN.items()}
-    expected = nf.get_aero_from_kulfan_parameters(KULFAN, **KWARGS)["upper_bl_H_5"]
-    aero = nf.get_aero_from_kulfan_parameters(kulfan, **KWARGS | dict(alpha=alpha))
+    kwargs = KWARGS | dict(mach=0.5, n_crit=5.0, xtr_upper=0.3, xtr_lower=0.2)
+    full = nf.get_aero_from_kulfan_parameters(KULFAN, **kwargs, include_boundary_layer=True)
+    expected = full["boundary_layer"]["upper"]["H"][..., 5]
+    aero = nf.get_aero_from_kulfan_parameters(kulfan, **kwargs | dict(alpha=alpha))
     alpha += 3
     kulfan["upper_weights"] *= 2
     np.testing.assert_array_equal(pickle.loads(pickle.dumps(aero))["upper_bl_H_5"], expected)

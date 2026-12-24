@@ -55,3 +55,19 @@ def test_wrong_kulfan_weight_count_raises(n_weights):
     )
     with pytest.raises(ValueError, match=f"{_spec.N_WEIGHTS_PER_SIDE} CST weights per side"):
         nf.get_aero_from_kulfan_parameters(bad_kulfan, alpha=5.0, Re=1e6)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [
+        np.ones((3, 1)),
+        np.ones((2, 3)),
+        ca.MX.sym("x", 2, 3),
+        [ca.MX.sym("x", 3)] * 2,
+        [[ca.MX.sym("x")]],
+    ],
+    ids=["column", "matrix", "symbolic matrix", "list of symbolic vectors", "nested list"],
+)
+def test_inputs_with_two_dimensions_raise(alpha):
+    with pytest.raises(ValueError, match="one-dimensional"):
+        nf.get_aero_from_kulfan_parameters(KULFAN, alpha=alpha, Re=1e6)

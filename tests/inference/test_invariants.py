@@ -178,8 +178,5 @@ def test_empty_batch():
 
 
 def test_bl_x_points_contract():
-    """The exported BL sensor locations: N points, strictly increasing, within (0, 1)."""
-    x = nf.bl_x_points
-    assert len(x) == _spec.N_BL_POINTS
-    assert np.all(np.diff(x) > 0)
-    assert np.all((x > 0) & (x < 1))
+    """The networks were trained with these boundary-layer stations: the centers of 32 equal parts."""
+    np.testing.assert_allclose(nf.bl_x_points, np.arange(1, 64, 2) / 64, rtol=1e-15)

@@ -197,3 +197,88 @@ def test_without_boundary_layer_matches_full_scalar_outputs(model_size):
             atol=1e-14,
             err_msg=".".join(field.key_path),
         )
+
+
+def test_every_entry_point_passes_on_every_condition(airfoil, tmp_path):
+    """Each entry point must equal the evaluation of the Kulfan parameters of the same airfoil."""
+    conditions = dict(mach=0.5, n_crit=5.0, xtr_upper=0.3, xtr_lower=0.2, model_size="small")
+    drawn = asb.Airfoil("drawn", 2 * airfoil.rotate(np.deg2rad(-3)).coordinates)
+    normalized = drawn.normalize(return_dict=True)
+    expected = nf.get_aero_from_kulfan_parameters(
+        normalized["airfoil"].to_kulfan_airfoil().kulfan_parameters,
+        alpha=ALPHA + normalized["rotation_angle"],
+        Re=RE / normalized["scale_factor"],
+        **conditions,
+    )
+    dat_file = tmp_path / "drawn.dat"
+    dat_file.write_text("drawn\n" + "\n".join(f"{x:.16f} {y:.16f}" for x, y in drawn.coordinates))
+    for entry_point, geometry in (
+        (nf.get_aero_from_airfoil, drawn),
+        (nf.get_aero_from_coordinates, drawn.coordinates),
+        (nf.get_aero_from_dat_file, dat_file),
+    ):
+        aero = entry_point(geometry, alpha=ALPHA, Re=RE, **conditions)
+        for key_path in (("CL",), ("CD",), ("transition", "upper"), ("transition", "lower")):
+            np.testing.assert_allclose(
+                _spec.get_key_path(aero, key_path),
+                _spec.get_key_path(expected, key_path),
+                rtol=1e-6,
+            )
+
+
+def test_order_of_the_coordinates_does_not_matter():
+    airfoil = asb.Airfoil("naca2424")
+    reverse = airfoil.coordinates[::-1]
+    aero = nf.get_aero_from_coordinates(airfoil.coordinates, alpha=ALPHA, Re=RE)
+    for reversed_order in (
+        nf.get_aero_from_coordinates(reverse, alpha=ALPHA, Re=RE),
+        nf.get_aero_from_airfoil(asb.Airfoil("reverse", reverse), alpha=ALPHA, Re=RE),
+    ):
+        for key in ("CL", "CD", "CM"):
+            np.testing.assert_allclose(reversed_order[key], aero[key], rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["naca2424", "NACA 2424", "NACA-2424", "naca_2424"])
+def test_spellings_of_naca_airfoils(name):
+    expected = nf.get_aero_from_airfoil(asb.Airfoil("naca2424"), alpha=ALPHA, Re=RE)
+    np.testing.assert_array_equal(
+        nf.get_aero_from_airfoil(name, alpha=ALPHA, Re=RE)["CL"], expected["CL"]
+    )
+
+
+@pytest.mark.parametrize(
+    "header", ["Göttingen 4412\n".encode("latin-1"), b"\xef\xbb\xbf"], ids=["Latin-1", "BOM"]
+)
+def test_dat_file_encodings(airfoil, tmp_path, header):
+    """A byte-order mark in front of the first point must not hide that point."""
+    points = "\n".join(f"{x:.16f} {y:.16f}" for x, y in airfoil.coordinates)
+    dat_file = tmp_path / "airfoil.dat"
+    dat_file.write_bytes(header + points.encode())
+    expected = nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=RE)
+    np.testing.assert_allclose(
+        nf.get_aero_from_dat_file(dat_file, alpha=ALPHA, Re=RE)["CL"], expected["CL"], rtol=1e-12
+    )
+
+
+def test_kulfan_airfoil_with_other_exponents():
+    """The networks know only the standard class function, so other shapes must be fitted again."""
+    airfoil = asb.KulfanAirfoil(**CAMBERED_KULFAN, N1=1.0)
+    aero = nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=RE)
+    expected = nf.get_aero_from_airfoil(airfoil.to_airfoil(), alpha=ALPHA, Re=RE)
+    for key in ("CL", "CD", "CM"):
+        np.testing.assert_allclose(aero[key], expected[key], rtol=1e-6)
+
+
+def test_dat_file_with_dashes_as_minus_signs(airfoil, tmp_path):
+    """Word processors write them. The points with negative values must not silently disappear."""
+    points = "\n".join(f"{x:.16f} {y:.16f}" for x, y in airfoil.coordinates)
+    dat_file = tmp_path / "airfoil.dat"
+    dat_file.write_text("airfoil\n" + points.replace("-", "\N{EN DASH}"), encoding="cp1252")
+    with pytest.raises(ValueError, match="save it as UTF-8"):
+        nf.get_aero_from_dat_file(dat_file, alpha=ALPHA, Re=RE)
+
+    expected = nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=RE)["CL"]
+    for dash in ("\N{EN DASH}", "\N{MINUS SIGN}"):
+        dat_file.write_text("airfoil\n" + points.replace("-", dash), encoding="utf-8")
+        aero = nf.get_aero_from_dat_file(dat_file, alpha=ALPHA, Re=RE)
+        np.testing.assert_allclose(aero["CL"], expected, rtol=1e-12)

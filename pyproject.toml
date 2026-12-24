@@ -45,7 +45,7 @@ classifiers = [
 ]
 
 dependencies = [
-    "numpy>=1.26",
+    "numpy>=2.0",
     # The first AeroSandbox that accepts NeuralFoil 0.4. Do not add an upper limit here, or on
     # NeuralFoil in AeroSandbox: each project could then release only together with the other.
     "aerosandbox>=4.3.0",

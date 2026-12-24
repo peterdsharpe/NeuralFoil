@@ -2237,7 +2237,7 @@ training = [
 [package.metadata]
 requires-dist = [
     { name = "aerosandbox", specifier = ">=4.3.0" },
-    { name = "numpy", specifier = ">=1.26" },
+    { name = "numpy", specifier = ">=2.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=7.0" },
 ]
 provides-extras = ["test"]

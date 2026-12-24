@@ -108,6 +108,8 @@ def get_aero_from_kulfan_parameters(
               in chord-normalized length units.
             - "H": Boundary-layer kinematic shape factor at those locations.
             - "ue_over_vinf": Ratio of edge velocity to freestream velocity at those locations.
+              As in XFoil, it is positive for flow toward the trailing edge on the upper surface,
+              and negative for flow toward the trailing edge on the lower surface.
 
         For a single case (scalars, and weights of shape ``(8,)``), the coefficients are numbers
         and each boundary-layer leaf has shape ``(32,)``. Otherwise, they have shapes
@@ -233,8 +235,9 @@ def _find_airfoil(name: str) -> Airfoil:
     compact_name = name.lower().replace(" ", "")
     if Path(name).name != name or compact_name.endswith(".dat"):
         raise ValueError(f"{name!r} is a file path: use get_aero_from_dat_file().")
-    if re.fullmatch(r"naca\d{4}", compact_name):
-        return Airfoil(name=name, coordinates=get_NACA_coordinates(name=compact_name))
+    naca_name = re.sub(r"[\s_-]", "", name.lower())
+    if re.fullmatch(r"naca\d{4}", naca_name):
+        return Airfoil(name=name, coordinates=get_NACA_coordinates(name=naca_name))
     for spelling in (name, compact_name):
         try:
             return Airfoil(name=name, coordinates=get_UIUC_coordinates(name=spelling))
@@ -264,14 +267,35 @@ def get_aero_from_airfoil(
     Args:
         airfoil: The geometry to analyze. A name can be any NACA 4-digit airfoil, such as
             "naca4412", or any airfoil in the UIUC database, such as "e387".
+        Re: Reynolds number per unit length of the geometry's coordinates. If the chord is 1,
+            this is the usual Reynolds number.
 
         For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
     Returns: See ``get_aero_from_kulfan_parameters()``.
     """
+    from aerosandbox import Airfoil, KulfanAirfoil
 
     if isinstance(airfoil, str):
         airfoil = _find_airfoil(airfoil)
+    options = {
+        "mach": mach,
+        "n_crit": n_crit,
+        "xtr_upper": xtr_upper,
+        "xtr_lower": xtr_lower,
+        "model_size": current_model_size(model_size),
+        "include_boundary_layer": include_boundary_layer,
+    }
+    if (
+        isinstance(airfoil, KulfanAirfoil)
+        and (airfoil.N1, airfoil.N2) == (0.5, 1.0)
+        and len(_backend_numpy.rows(airfoil.upper_weights)) == _spec.N_WEIGHTS_PER_SIDE
+        and len(_backend_numpy.rows(airfoil.lower_weights)) == _spec.N_WEIGHTS_PER_SIDE
+    ):
+        return get_aero_from_kulfan_parameters(airfoil.kulfan_parameters, alpha, Re, **options)
+
+    if airfoil.area() < 0:  # The points start at the lower trailing edge
+        airfoil = Airfoil(name=airfoil.name, coordinates=airfoil.coordinates[::-1])
     alpha, Re = _backend_numpy.asarray(alpha), _backend_numpy.asarray(Re)
     normalization_outputs = airfoil.normalize(return_dict=True)
     normalized_airfoil = normalization_outputs["airfoil"].to_kulfan_airfoil(
@@ -291,12 +315,7 @@ def get_aero_from_airfoil(
         kulfan_parameters=normalized_airfoil.kulfan_parameters,
         alpha=alpha + delta_alpha,
         Re=Re / scale,
-        mach=mach,
-        n_crit=n_crit,
-        xtr_upper=xtr_upper,
-        xtr_lower=xtr_lower,
-        model_size=current_model_size(model_size),
-        include_boundary_layer=include_boundary_layer,
+        **options,
     )
 
     # Move the moment reference to (0.25, 0), with the force in the axes of the given geometry.
@@ -327,7 +346,9 @@ def get_aero_from_coordinates(
 
     Args:
         coordinates: An array with shape ``(n_points, 2)``, beginning at the upper
-            trailing edge and ending at the lower trailing edge.
+            trailing edge and ending at the lower trailing edge, or in the reverse order.
+        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is
+            the usual Reynolds number.
 
         For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
@@ -365,6 +386,8 @@ def get_aero_from_dat_file(
 
     Args:
         filename: Path to the airfoil file.
+        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is
+            the usual Reynolds number.
 
         For all other arguments, see ``get_aero_from_kulfan_parameters()``.
 
@@ -374,8 +397,12 @@ def get_aero_from_dat_file(
         get_coordinates_from_raw_dat,
     )
 
+    text = Path(filename).read_text(encoding="utf-8-sig", errors="replace")
+    lines = re.sub("[\u2010-\u2015\u2212]", "-", text).splitlines()  # Dashes as minus signs
+    if any("\ufffd" in line for line in lines[1:]):  # The first line is the airfoil's name
+        raise ValueError(f"{filename} has characters that cannot be read: save it as UTF-8.")
     return get_aero_from_coordinates(
-        coordinates=get_coordinates_from_raw_dat(raw_text=Path(filename).read_text().splitlines()),
+        coordinates=get_coordinates_from_raw_dat(raw_text=lines),
         alpha=alpha,
         Re=Re,
         mach=mach,
