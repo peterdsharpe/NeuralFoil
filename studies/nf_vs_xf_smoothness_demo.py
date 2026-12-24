@@ -1,9 +1,11 @@
 import aerosandbox as asb
 import aerosandbox.numpy as np
-from typing import Optional
+import neuralfoil as nf
 from tqdm import tqdm
 from dataclasses import dataclass, field
 from functools import cached_property
+
+from neuralfoil import ModelSize
 
 init_guess_af = asb.KulfanAirfoil("naca0012")
 
@@ -32,18 +34,19 @@ class State:
     alpha: float = 0.0
     Re: float = 1e6
     mach: float = 0.0
-    _precomputed_aero_nf: Optional[dict] = field(default=None, repr=False)
-    _precomputed_aero_xf: Optional[dict] = field(default=None, repr=False)
+    _precomputed_aero_nf: dict | None = field(default=None, repr=False)
+    _precomputed_aero_xf: dict | None = field(default=None, repr=False)
 
     @cached_property
     def aero_nf(self) -> dict[str, float | np.ndarray]:
         if self._precomputed_aero_nf is not None:
             return self._precomputed_aero_nf
-        return self.af.get_aero_from_neuralfoil(
+        return nf.get_aero_from_kulfan_parameters(
+            kulfan_parameters=self.af.kulfan_parameters,
             alpha=self.alpha,
             Re=self.Re,
             mach=self.mach,
-            model_size="xxxlarge",
+            model_size="xlarge",
         )
 
     @cached_property
@@ -60,21 +63,13 @@ class State:
         self.aero_nf  # Forces cached_property to compute
         self.aero_xf  # Forces cached_property to compute
 
-    def optimize_nf(self, model_size="xlarge") -> "State":
+    def optimize_nf(self, model_size: ModelSize = "xlarge") -> "State":
         """
         Given the current state, formulates an aerodynamic shape optimization problem using
         NeuralFoil to minimize the drag coefficient. Uses the current state as the initial guess.
 
         Args:
-            model_size: The size of the model to use in the NeuralFoil analysis. Options are:
-                - "xxsmall"
-                - "xsmall"
-                - "small"
-                - "medium"
-                - "large"
-                - "xlarge"
-                - "xxlarge"
-                - "xxxlarge"
+            model_size: The NeuralFoil model size (a speed/accuracy tradeoff).
 
         Returns: The optimized state.
 
@@ -103,7 +98,8 @@ class State:
 
         alpha = opti.variable(init_guess=self.alpha, lower_bound=-30, upper_bound=30)
 
-        aero = af.get_aero_from_neuralfoil(
+        aero = nf.get_aero_from_kulfan_parameters(
+            kulfan_parameters=af.kulfan_parameters,
             alpha=alpha,
             Re=self.Re,
             mach=self.mach,
@@ -160,14 +156,16 @@ import aerosandbox.tools.pretty_plots as p
 fig, ax = plt.subplots(figsize=(6, 4))
 ax.plot(
     blend_fractions,
-    np.concatenate([state.aero_nf["CD"] for state in s]),
+    np.array([state.aero_nf["CD"] for state in s]),
     label="NeuralFoil",
 )
 ax.plot(
     blend_fractions,
     np.array(
         [
-            float(state.aero_xf["CD"]) if len(state.aero_xf["CD"]) == 1 else np.nan
+            state.aero_xf["CD"].item()
+            if len(state.aero_xf["CD"]) == 1
+            else np.nan
             for state in s
         ]
     ),

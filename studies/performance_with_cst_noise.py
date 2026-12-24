@@ -1,5 +1,6 @@
 import aerosandbox as asb
 import aerosandbox.numpy as np
+import neuralfoil as nf
 from tqdm import tqdm
 
 af = asb.KulfanAirfoil("naca0012")
@@ -26,10 +27,11 @@ def get_airfoil_with_wiggly_noise(relative_noise: float) -> asb.KulfanAirfoil:
 relative_noises = np.linspace(0, 2, 101)
 wiggly_airfoils = get_airfoil_with_wiggly_noise(relative_noises)
 nf_aeros = [
-    waf.get_aero_from_neuralfoil(
+    nf.get_aero_from_kulfan_parameters(
+        kulfan_parameters=waf.kulfan_parameters,
         alpha=5,
         Re=1e6,
-        model_size="xxxlarge",
+        model_size="xlarge",
     )
     for waf in wiggly_airfoils
 ]
@@ -54,7 +56,7 @@ nf_cd = [aero["CD"] for aero in nf_aeros]
 xf_cd = [aero["CD"] for aero in xf_aeros]
 xf_cd = [float(cd[0]) if len(cd) == 1 else np.nan for cd in xf_cd]
 
-ax[0].plot(relative_noises, nf_cd, label='NeuralFoil "xxxlarge"', zorder=5)
+ax[0].plot(relative_noises, nf_cd, label='NeuralFoil "xlarge"', zorder=5)
 ax[0].plot(relative_noises, xf_cd, ".k", label="XFoil (ground truth)")
 ax[0].set_ylabel("$C_D$")
 ax[0].legend()

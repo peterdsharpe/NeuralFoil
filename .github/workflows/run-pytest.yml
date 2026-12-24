@@ -12,13 +12,12 @@ on:
       - '**'
 
 jobs:
-  build:
-
+  inference-tests:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: [ '3.10' , '3.13' ]
+        python-version: [ '3.11' , '3.14' ]
 
     steps:
       - uses: actions/checkout@v5
@@ -28,4 +27,65 @@ jobs:
           enable-cache: true
       - name: Test with pytest
         run: |
-          uv run --python ${{ matrix.python-version }} --extra test --no-dev pytest tests
+          uv run --python ${{ matrix.python-version }} --extra test --no-dev pytest tests/inference
+
+  training-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Test with pytest
+        run: |
+          uv run --python 3.13 --group dev pytest tests/training
+
+  integration-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Build XFoil
+        run: |
+          sudo apt-get update
+          training/tools/build_xfoil.sh "$RUNNER_TEMP/xfoil"
+          echo "$RUNNER_TEMP/xfoil" >> "$GITHUB_PATH"
+      - name: Test XFoil integration
+        run: |
+          uv run --python 3.13 --group dev pytest -m integration tests/training
+
+  lint:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Ruff lint and format check
+        run: |
+          uvx ruff@0.15.20 check .
+          uvx ruff@0.15.20 format --check .
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [inference-tests, training-tests, integration-tests, lint]
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Build and publish
+        env:
+          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          uv build
+          uv publish --check-url https://pypi.org/simple/neuralfoil/

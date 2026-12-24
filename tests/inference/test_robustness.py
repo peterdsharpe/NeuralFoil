@@ -1,0 +1,57 @@
+"""Test out-of-distribution behavior and malformed inputs."""
+
+import casadi as ca
+import numpy as np
+import pytest
+
+import neuralfoil as nf
+from neuralfoil import _spec
+from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
+
+
+@pytest.mark.parametrize("alpha", [-180.0, -90.0, 90.0, 180.0])
+@pytest.mark.parametrize("Re", [1e2, 1e10])
+def test_always_returns_an_answer(alpha, Re):
+    aero = nf.get_aero_from_kulfan_parameters(
+        KULFAN, alpha=alpha, Re=Re, mach=1.2, model_size="large", include_boundary_layer=True
+    )
+    for field in _spec.SCHEMA.outputs:
+        assert np.all(np.isfinite(_spec.get_key_path(aero, field.key_path))), field.key_path
+    assert 0 <= aero["analysis_confidence"] <= 1
+    assert aero["CD"] > 0
+
+
+def test_mx_reverse_derivatives_are_finite_outside_training_distribution():
+    """A saturated confidence sigmoid must not contaminate MX reverse mode."""
+    alpha = ca.MX.sym("alpha", 8)
+    alpha_values = np.array([0.0, 4.0, 10.0, 15.0, -10.0, -60.0, -120.0, -153.564])
+    cd = nf.get_aero_from_kulfan_parameters(KULFAN, alpha=alpha, Re=1.4e6, model_size="medium")[
+        "CD"
+    ]
+    value = ca.Function("value", [alpha], [cd])(alpha_values)
+    reverse = ca.Function("reverse", [alpha], [ca.jacobian(ca.sum1(cd), alpha)])(alpha_values)
+
+    assert np.all(np.isfinite(np.asarray(value)))
+    assert np.all(np.isfinite(np.asarray(reverse)))
+
+
+def test_invalid_model_size_raises():
+    with pytest.raises(ValueError, match="model_size"):
+        nf.get_aero_from_kulfan_parameters(KULFAN, alpha=5.0, Re=1e6, model_size="gigantic")
+
+
+def test_mismatched_vector_lengths_raise():
+    with pytest.raises(ValueError, match="one length"):
+        nf.get_aero_from_kulfan_parameters(KULFAN, alpha=np.linspace(0, 5, 3), Re=np.full(4, 1e6))
+
+
+@pytest.mark.parametrize("n_weights", [7, 12])
+def test_wrong_kulfan_weight_count_raises(n_weights):
+    bad_kulfan = dict(
+        upper_weights=np.full(n_weights, 0.2),
+        lower_weights=np.full(n_weights, -0.1),
+        leading_edge_weight=0.15,
+        TE_thickness=0.002,
+    )
+    with pytest.raises(ValueError, match=f"{_spec.N_WEIGHTS_PER_SIDE} CST weights per side"):
+        nf.get_aero_from_kulfan_parameters(bad_kulfan, alpha=5.0, Re=1e6)

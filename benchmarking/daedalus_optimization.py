@@ -1,5 +1,6 @@
 import aerosandbox as asb
 import aerosandbox.numpy as np
+import neuralfoil as nf
 
 
 CL_multipoint_targets = np.array([0.8, 1.0, 1.2, 1.4, 1.5, 1.6])
@@ -39,11 +40,12 @@ alpha = opti.variable(
     upper_bound=18,
 )
 
-aero = optimized_airfoil.get_aero_from_neuralfoil(
+aero = nf.get_aero_from_kulfan_parameters(
+    kulfan_parameters=optimized_airfoil.kulfan_parameters,
     alpha=alpha,
     Re=Re,
     mach=mach,
-    model_size="xxxlarge",
+    model_size="xlarge",
 )
 
 opti.subject_to(
@@ -93,6 +95,13 @@ import aerosandbox.tools.pretty_plots as p
 Re_plot = 500e3
 
 fig, ax = plt.subplots(2, 1, figsize=(7, 8))
+fig.subplots_adjust(
+    left=0.195,
+    right=0.947,
+    bottom=0.087,
+    top=0.881,
+    hspace=0.33,
+)
 
 airfoils_and_colors = {
     "Initial Guess": (initial_guess_airfoil, "dimgray"),
@@ -116,12 +125,6 @@ for i, (name, (af, color)) in enumerate(airfoils_and_colors.items()):
         linestyle=(3 * i, (7, 2)),
         zorder=4 if "NeuralFoil" in name else 3,
     )
-    # aero = af.get_aero_from_neuralfoil(
-    #     alpha=np.linspace(0, 15, 500),
-    #     Re=Re,
-    #     mach=mach,
-    # )
-
     aero = asb.XFoil(
         airfoil=af,
         Re=Re_plot,
@@ -154,4 +157,5 @@ p.show_plot(
     "Comparison of NeuralFoil-Optimized-, XFoil-Optimized-,\nand Expert-Designed-Airfoils",
     savefig="daedalus_optimization.svg",
     legend=False,
+    tight_layout=False,
 )

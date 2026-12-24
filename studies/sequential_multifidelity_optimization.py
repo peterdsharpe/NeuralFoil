@@ -1,5 +1,8 @@
 import aerosandbox as asb
+import neuralfoil as nf
 from typing import NamedTuple
+
+from neuralfoil import ModelSize
 
 Re = 1e6
 mach = 0
@@ -8,7 +11,7 @@ mach = 0
 class State(NamedTuple):
     af: asb.KulfanAirfoil
     alpha: float
-    aero: dict = None
+    aero: dict | None = None
 
 
 state = State(af=asb.KulfanAirfoil("naca0012"), alpha=5)
@@ -16,7 +19,7 @@ state = State(af=asb.KulfanAirfoil("naca0012"), alpha=5)
 
 def optimize(
     state: State,
-    model_size: str,
+    model_size: ModelSize,
 ) -> State:
     opti = asb.Opti()
 
@@ -42,7 +45,8 @@ def optimize(
 
     alpha = opti.variable(init_guess=state.alpha, lower_bound=-30, upper_bound=30)
 
-    aero = af.get_aero_from_neuralfoil(
+    aero = nf.get_aero_from_kulfan_parameters(
+        kulfan_parameters=af.kulfan_parameters,
         alpha=alpha,
         Re=Re,
         mach=mach,
@@ -67,8 +71,6 @@ state = optimize(state, model_size="small")
 state = optimize(state, model_size="medium")
 state = optimize(state, model_size="large")
 state = optimize(state, model_size="xlarge")
-state = optimize(state, model_size="xxlarge")
-state = optimize(state, model_size="xxxlarge")
 
 af = state.af
 alpha = state.alpha

@@ -1,5 +1,6 @@
 import aerosandbox as asb
 import aerosandbox.numpy as np
+import neuralfoil as nf
 
 
 initial_guess_airfoil = asb.KulfanAirfoil("naca0012")
@@ -32,7 +33,8 @@ optimized_airfoil = asb.KulfanAirfoil(
 
 alpha = opti.variable(init_guess=5, lower_bound=0, upper_bound=180)
 
-aero = optimized_airfoil.get_aero_from_neuralfoil(
+aero = nf.get_aero_from_kulfan_parameters(
+    kulfan_parameters=optimized_airfoil.kulfan_parameters,
     alpha=alpha,
     Re=Re,
     mach=mach,
