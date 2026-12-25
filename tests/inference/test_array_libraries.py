@@ -236,6 +236,22 @@ def test_torch_compile_makes_one_graph():
         torch.testing.assert_close(actual, expected)
 
 
+def test_torch_forward_mode_in_single_precision():
+    """PyTorch gives a 0-d tensor times a number a derivative in double precision."""
+    torch = Torch().torch
+    coordinates = torch.tensor(COORDINATES)
+
+    def function(x):
+        shape = coordinates.to(x.dtype) * torch.stack([torch.ones_like(x), x])
+        return nf.get_aero_from_coordinates(shape, alpha=3 * x, Re=1e6)["CD"]
+
+    actual, expected = (
+        torch.func.hessian(function)(torch.tensor(1.0, dtype=dtype))
+        for dtype in (torch.float32, torch.float64)
+    )
+    torch.testing.assert_close(actual.double(), expected, rtol=1e-3, atol=0)
+
+
 def test_torch_mixed_precision_changes_nothing():
     """Sixteen bits have too few digits, as inputs and in PyTorch's automatic mixed precision."""
     torch = Torch().torch

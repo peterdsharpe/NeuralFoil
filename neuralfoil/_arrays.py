@@ -165,7 +165,10 @@ def stack_features(features: Sequence[Array]) -> Array:
         ones = np.ones(shape)
         return xp.stack([ones * x for x in features], axis=-1)
     shape = xp.broadcast_shapes(*[x.shape for x in features])
-    return xp.stack([xp.broadcast_to(x, shape) for x in features], axis=-1)
+    stacked = xp.stack([xp.broadcast_to(x, shape) for x in features], axis=-1)
+    # PyTorch's forward mode gives a 0-d tensor times a number a derivative in double precision,
+    # which a matrix product refuses. A conversion corrects it.
+    return stacked.to(stacked.dtype, copy=True) if is_torch(stacked) else stacked
 
 
 def feature_slice(x: Array, start: int, stop: int | None = None) -> Array:
