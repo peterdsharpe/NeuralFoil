@@ -35,13 +35,14 @@ _BLOCK_SIZE = 2048
 
 
 def evaluate_model(x: np.ndarray, model, *, scalar_output: bool) -> np.ndarray:
-    """Evaluate a prepared release model with allocation-light NumPy kernels."""
-    if x.ndim != 2:
-        raise ValueError(f"Public inference expects a two-dimensional input array, got {x.shape}")
+    """Evaluate a prepared release model over the last axis, with allocation-light NumPy kernels."""
+    *shape, n_inputs = x.shape
+    x = x.reshape(-1, n_inputs)
     blocks = np.array_split(x, max(1, math.ceil(len(x) / _BLOCK_SIZE)))
-    return np.concatenate(
+    y = np.concatenate(
         [_evaluate_block(block, model, scalar_output=scalar_output) for block in blocks]
     )
+    return y.reshape(*shape, y.shape[-1])
 
 
 def _evaluate_block(x: np.ndarray, model, *, scalar_output: bool) -> np.ndarray:

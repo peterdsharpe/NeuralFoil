@@ -147,9 +147,6 @@ def test_lists_integers_and_shapes(library):
     np.testing.assert_allclose(CL(in_object_array), expected, rtol=1e-12)
     np.testing.assert_allclose(integers, expected, rtol=1e-3)
     assert integers.dtype == (1.0 * library.array([1, 2, 3], "int32")).dtype
-    with pytest.raises(ValueError, match="one-dimensional"):
-        CL(library.array(np.ones((2, 3))))
-
     # NumPy arrays whose memory PyTorch cannot read: reversed ones, and those of another machine
     Re = library.array(1e6)
     for alpha in (np.array([3.0, 2.0, 1.0])[::-1], np.array([1.0, 2.0, 3.0], dtype=">f8")):
@@ -160,6 +157,17 @@ def test_lists_integers_and_shapes(library):
     actual = nf.get_aero_from_coordinates(points, alpha=3.0, Re=1e6)["CL"]
     expected = nf.get_aero_from_coordinates(COORDINATES, alpha=3.0, Re=1e6)["CL"]
     np.testing.assert_allclose(actual, expected, rtol=1e-9)
+
+
+def test_inputs_broadcast(library):
+    """A column of angles and a row of Reynolds numbers give a table."""
+    alpha, Re = np.array([[-5.0], [3.0], [12.0]]), np.array([1e5, 1e6])
+    options = {"mach": 0.2, "include_boundary_layer": True}
+    actual = nf.get_aero_from_airfoil("e387", alpha=library.array(alpha), Re=Re, **options)
+    expected = nf.get_aero_from_airfoil("e387", alpha=alpha, Re=Re, **options)
+    for x, reference in zip(_leaves(actual), _leaves(expected), strict=True):
+        assert x.shape == reference.shape
+        np.testing.assert_allclose(np.asarray(x), reference, rtol=1e-9)
 
 
 def test_jax_traces_the_whole_result():

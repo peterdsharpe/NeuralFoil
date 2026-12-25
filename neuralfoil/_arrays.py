@@ -95,6 +95,11 @@ def _at_least_single(x: Array) -> Array:
     return x.to(dtype) if is_torch(x) else xp.asarray(x, dtype=dtype)
 
 
+def _to_numpy(value: Any) -> Array:
+    """Copy a value to a NumPy array of double precision, or of complex numbers."""
+    return np.array(value) * np.float64(1)
+
+
 def join(*values: Any) -> list[Array]:
     """
     Convert numbers, lists, and arrays to arrays of one library.
@@ -106,16 +111,15 @@ def join(*values: Any) -> list[Array]:
     if like is None or is_casadi(like):
         return [
             # Copies: old result keys can need the inputs again later
-            np.array(value) if _first_foreign(value) is None else _casadi_column(value)
+            _to_numpy(value) if _first_foreign(value) is None else _casadi_column(value)
             for value in values
         ]
     like = _at_least_single(like)
 
     def convert(value: Any) -> Array:
         if _first_foreign(value) is None:
-            if not torch_is_compiling():  # PyTorch cannot read all arrays, such as reversed ones
-                value = 1.0 * np.array(value)
-            return as_like(value, like)
+            # PyTorch cannot read all of NumPy's arrays, such as reversed ones
+            return as_like(value if torch_is_compiling() else _to_numpy(value), like)
         if isinstance(value, (list, tuple, np.ndarray)):
             return library(like).stack([convert(item) for item in value])
         return _at_least_single(value)
@@ -123,7 +127,7 @@ def join(*values: Any) -> list[Array]:
     return [convert(value) for value in values]
 
 
-_SHAPE_ERROR = "Each input must be a scalar or one-dimensional, with one value per case."
+_SHAPE_ERROR = "With CasADi, each input must be a scalar or have one value per case."
 
 
 def _casadi_column(x: Any) -> Array:
@@ -150,20 +154,18 @@ def rows(x: Any) -> tuple[Any, ...]:
     return tuple(x)
 
 
-def join_columns(*values: Any) -> list[Array]:
-    """Convert scalars, or one value per case, to arrays of one library."""
-    columns = join(*values)
-    if any([not is_casadi(column) and column.ndim > 1 for column in columns]):
-        raise ValueError(_SHAPE_ERROR)
-    return columns
-
-
-def stack_columns(columns: Sequence[Array], n_cases: int) -> Array:
-    """Make a matrix with a row for each case from columns, or from scalars for all cases."""
-    xp = library(columns)
-    if xp is np or xp.__name__ == "aerosandbox.numpy":  # CasADi has no `broadcast_to`
-        return xp.stack([np.ones(n_cases) * column for column in columns], axis=1)
-    return xp.stack([xp.broadcast_to(column, (n_cases,)) for column in columns], axis=1)
+def stack_features(features: Sequence[Array]) -> Array:
+    """Broadcast arrays to one shape, and stack them along a new last axis."""
+    xp = library(features)
+    if xp is np or xp.__name__ == "aerosandbox.numpy":
+        # CasADi has no `broadcast_to`, and NumPy's is slow. A CasADi column has the shape (n, 1).
+        shape = np.broadcast_shapes(*{x.shape[:1] if is_casadi(x) else x.shape for x in features})
+        if xp is not np and len(shape) > 1:
+            raise ValueError(_SHAPE_ERROR)
+        ones = np.ones(shape)
+        return xp.stack([ones * x for x in features], axis=-1)
+    shape = xp.broadcast_shapes(*[x.shape for x in features])
+    return xp.stack([xp.broadcast_to(x, shape) for x in features], axis=-1)
 
 
 def feature_slice(x: Array, start: int, stop: int | None = None) -> Array:

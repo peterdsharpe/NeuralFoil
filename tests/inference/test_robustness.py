@@ -41,7 +41,7 @@ def test_invalid_model_size_raises():
 
 
 def test_mismatched_vector_lengths_raise():
-    with pytest.raises(ValueError, match="one length"):
+    with pytest.raises(ValueError, match="broadcast"):
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=np.linspace(0, 5, 3), Re=np.full(4, 1e6))
 
 
@@ -57,17 +57,23 @@ def test_wrong_kulfan_weight_count_raises(n_weights):
         nf.get_aero_from_kulfan_parameters(bad_kulfan, alpha=5.0, Re=1e6)
 
 
+def test_inputs_broadcast():
+    """Each entry of a table of angles and Reynolds numbers equals the result for its case."""
+    alpha, Re = np.array([[-5.0], [3.0], [12.0]]), np.array([1e5, 1e6])
+    options = {"mach": 0.2, "include_boundary_layer": True}
+    table = nf.get_aero_from_airfoil("e387", alpha=alpha, Re=Re, **options)
+    for i, j in np.ndindex(3, 2):
+        case = nf.get_aero_from_airfoil("e387", alpha=alpha[i, 0], Re=Re[j], **options)
+        np.testing.assert_allclose(table["CM"][i, j], case["CM"], rtol=1e-9)
+        profiles, profile = (x["boundary_layer"]["lower"]["theta"] for x in (table, case))
+        np.testing.assert_allclose(profiles[i, j], profile, rtol=1e-9)
+
+
 @pytest.mark.parametrize(
     "alpha",
-    [
-        np.ones((3, 1)),
-        np.ones((2, 3)),
-        ca.MX.sym("x", 2, 3),
-        [ca.MX.sym("x", 3)] * 2,
-        [[ca.MX.sym("x")]],
-    ],
-    ids=["column", "matrix", "symbolic matrix", "list of symbolic vectors", "nested list"],
+    [ca.MX.sym("x", 2, 3), [ca.MX.sym("x", 3)] * 2, [[ca.MX.sym("x")]]],
+    ids=["symbolic matrix", "list of symbolic vectors", "nested list"],
 )
-def test_inputs_with_two_dimensions_raise(alpha):
-    with pytest.raises(ValueError, match="one-dimensional"):
+def test_symbolic_inputs_with_two_dimensions_raise(alpha):
+    with pytest.raises(ValueError, match="one value per case"):
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=alpha, Re=1e6)

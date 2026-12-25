@@ -14,10 +14,9 @@ from neuralfoil._arrays import (
     full_precision,
     is_casadi,
     join,
-    join_columns,
     library,
     rows,
-    stack_columns,
+    stack_features,
     torch_is_compiling,
 )
 from neuralfoil._artifact import ModelArtifact, load_model_artifact
@@ -69,6 +68,9 @@ def get_aero_from_kulfan_parameters(
     computes in the library of the arrays, which can then differentiate and compile it, and returns
     its arrays.
 
+    The inputs broadcast like NumPy arrays: ``alpha`` with shape ``(n, 1)`` and ``Re`` with shape
+    ``(m,)`` give results with shape ``(n, m)``. CasADi only has scalars and vectors.
+
     Args:
         kulfan_parameters: The Kulfan (CST) parameters for the airfoil, with these keys:
 
@@ -77,8 +79,8 @@ def get_aero_from_kulfan_parameters(
             - "leading_edge_weight": Leading-edge modification weight.
             - "TE_thickness": Trailing-edge thickness.
 
-            Values may be scalars or arrays sharing one case dimension. For vectorized
-            weights, the shape is ``(8, n_cases)``.
+            For several airfoils, the values are arrays, and the weights have the shape
+            ``(8, n_airfoils)``.
 
         alpha: Angle of attack in degrees.
         Re: Reynolds number.
@@ -131,9 +133,9 @@ def get_aero_from_kulfan_parameters(
               and negative for flow toward the trailing edge on the lower surface.
 
         For a single case (scalars, and weights of shape ``(8,)``), the coefficients are numbers
-        and each boundary-layer leaf has shape ``(32,)``. Otherwise, they have shapes
-        ``(n_cases,)`` and ``(n_cases, 32)``. The ``"boundary_layer"`` key is present only if
-        ``include_boundary_layer=True``.
+        and each boundary-layer leaf has shape ``(32,)``. Otherwise, the coefficients have the
+        shape of the inputs, broadcast together, and the leaves have a last dimension of 32 more.
+        The ``"boundary_layer"`` key is present only if ``include_boundary_layer=True``.
     """
     model_size = current_model_size(model_size)
     if model_size not in MODEL_SIZES:
@@ -150,7 +152,7 @@ def get_aero_from_kulfan_parameters(
                 f"with a different CST resolution, refit it via "
                 f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side={n})`."
             )
-    inputs = join_columns(
+    inputs = join(
         *weights["upper_weights"],
         *weights["lower_weights"],
         kulfan_parameters["leading_edge_weight"],
@@ -165,16 +167,7 @@ def get_aero_from_kulfan_parameters(
     }
     alpha, Re, mach, n_crit, xtr_upper, xtr_lower = inputs[2 * n + 2 :]
 
-    # Broadcast scalar inputs to the common vector length.
-    lengths = [x.shape[0] if x.shape else 1 for x in inputs]
-    n_cases = 0 if 0 in lengths else max(lengths)
-    if any([length not in (1, n_cases) for length in lengths]):
-        raise ValueError(
-            f"All neural-network inputs must share one length (or be scalar); "
-            f"got conflicting lengths {sorted(set(lengths) - {1})}."
-        )
-
-    x = stack_columns(
+    x = stack_features(
         _core.encode_inputs(
             kulfan_parameters=kulfan_parameters,
             alpha=alpha,
@@ -183,8 +176,7 @@ def get_aero_from_kulfan_parameters(
             n_crit=n_crit,
             xtr_upper=xtr_upper,
             xtr_lower=xtr_lower,
-        ),
-        n_cases,
+        )
     )
     xp = library(x)
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
@@ -222,24 +214,15 @@ def get_aero_from_kulfan_parameters(
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
     )
-    # Results have the shape of the operating conditions, so scalar inputs give numbers. CasADi
-    # has no zero-dimensional values.
-    is_scalar = not is_casadi(x) and not any([x.shape for x in inputs])
-    batch_shape = () if is_scalar else (n_cases,)
-    tree = _spec.tree_from_key_paths(
-        {
-            field.key_path: number_or_array(
-                xp.reshape(
-                    _spec.get_key_path(results, field.key_path), (*batch_shape, *field.shape)
-                )
-            )
-            for field in output_fields
-        }
-    )
     if xp is not np and not is_casadi(x):
-        return tree  # JAX and PyTorch can only return plain dictionaries from traced functions
+        return results  # JAX and PyTorch can only return plain dictionaries from traced functions
     return AeroResult(
-        tree,
+        _spec.tree_from_key_paths(
+            {
+                field.key_path: number_or_array(_spec.get_key_path(results, field.key_path))
+                for field in output_fields
+            }
+        ),
         evaluate_in_full=partial(
             get_aero_from_kulfan_parameters,
             kulfan_parameters,
@@ -361,7 +344,7 @@ def get_aero_from_coordinates(
     if torch_is_compiling():  # The fit needs functions of NumPy that it cannot trace
         coordinates, *_ = join(coordinates, alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
     kulfan_parameters, placement = fit_kulfan_parameters(coordinates)
-    alpha, Re, *placement = join_columns(alpha, Re, *placement)
+    alpha, Re, *placement = join(alpha, Re, *placement)
     x_leading_edge, y_leading_edge, chord, incidence = placement
     aero = get_aero_from_kulfan_parameters(
         kulfan_parameters,
