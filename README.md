@@ -72,7 +72,7 @@ aero = nf.get_aero_from_coordinates(  # You can use xy airfoil coordinates as an
 )
 
 aero = nf.get_aero_from_airfoil(  # You can use an airfoil name as an entry point
-    airfoil="naca4412",  # Any NACA 4-digit or UIUC airfoil name, or an AeroSandbox `Airfoil`
+    airfoil="naca4412",  # Any NACA 4-digit or UIUC airfoil name, an AeroSandbox `Airfoil`, or a list
     alpha=5,
     Re=5e6,
 )
@@ -80,7 +80,8 @@ aero = nf.get_aero_from_airfoil(  # You can use an airfoil name as an entry poin
 # Scalar coefficients stay at the top level; transition locations are structured:
 # aero["transition"]["upper"]
 # Each result has the shape of your inputs: a number here, an array for `alpha=np.linspace(...)`.
-# Inputs broadcast: `alpha` of shape (21, 1) and `Re` of shape (3,) give a table of shape (21, 3).
+# Inputs broadcast like NumPy arrays: `alpha` of shape (21, 1) and `Re` of shape (3,) give a table.
+# So does a list of airfoils: `airfoil=["naca4412", "e387"]` with `alpha=[5, 3]` gives two results.
 
 # Boundary-layer distributions are opt-in (they make the smaller models up to 2x slower),
 # so request them explicitly:
