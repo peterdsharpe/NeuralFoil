@@ -158,9 +158,9 @@ def test_an_airfoil_that_cannot_be_fitted_does_not_affect_the_others(library):
     upper_side = upper_side[np.linspace(0, len(upper_side) - 1, len(COORDINATES)).astype(int)]
     airfoils = np.stack([with_nan, far_behind, upper_side, COORDINATES])
     actual = nf.get_aero_from_coordinates(library.array(airfoils, "float32"), 3.0, 1e6)
-    expected = nf.get_aero_from_coordinates(COORDINATES, 3.0, 1e6)
-    np.testing.assert_allclose(np.asarray(actual["CL"])[-1], expected["CL"], rtol=1e-4)
-    np.testing.assert_allclose(np.asarray(actual["CD"])[-1], expected["CD"], rtol=1e-3)
+    alone = nf.get_aero_from_coordinates(library.array(COORDINATES, "float32"), 3.0, 1e6)
+    np.testing.assert_allclose(np.asarray(actual["CL"])[-1], alone["CL"], atol=1e-4)
+    np.testing.assert_allclose(np.asarray(actual["CD"])[-1], alone["CD"], rtol=1e-3)
 
 
 def test_vmap_over_airfoils(library):

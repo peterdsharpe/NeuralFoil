@@ -27,3 +27,10 @@ def test_encode_decode_outputs_roundtrip():
             atol=1e-12,
             err_msg=".".join(field.key_path),
         )
+
+
+def test_confidence_does_not_change_up_to_the_largest_mach_number_of_the_training_data():
+    y_fused, mach = np.zeros((3, _spec.N_OUTPUTS)), np.array([0.0, _spec.MAX_MACH, 0.8])
+    decoded = _core.decode_outputs(y_fused, Re=1e6, mach=mach, include_boundary_layer=False)
+    without, at_the_limit, beyond = decoded["analysis_confidence"]
+    assert without == at_the_limit == 0.5 > beyond
