@@ -227,8 +227,7 @@ def decode_outputs(
     Transform a fused latent output array into the canonical physical output tree.
 
     ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
-    confidence beyond the Mach numbers of the training data. The networks do that for the other
-    inputs, but not reliably for this one.
+    confidence beyond the Mach numbers of the training data, which the networks do not do reliably.
     """
     xp = library(y_fused)
     slices = _spec.OUTPUT_SLICES
@@ -242,7 +241,8 @@ def decode_outputs(
 
     excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
     values: dict[_spec.KeyPath, Array] = {
-        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)) - excess_mach**2),
+        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)))
+        * library(mach).exp(-(excess_mach**2)),
         ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
         ("CD",): xp.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
         ("CM",): scalar(("CM",)) / _spec.CM_SCALE,

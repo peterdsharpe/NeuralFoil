@@ -100,7 +100,7 @@ scalar predictions are identical either way.
 
 ### Valid Range
 
-NeuralFoil's training data covers angles of attack up to about ±40°, Mach numbers up to 0.7, and mostly Reynolds numbers from 10<sup>3</sup> to 10<sup>8</sup>. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly ±50°, and that of `"xlarge"` beyond roughly ±60° or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, and, with rare exceptions, from about Mach 1. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full 360° range of angle of attack.
+NeuralFoil's training data covers angles of attack up to about ±40°, Mach numbers up to 0.7, and mostly Reynolds numbers from 10<sup>3</sup> to 10<sup>8</sup>. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly ±50°, and that of `"xlarge"` beyond roughly ±60° or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, and from about Mach 1. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full 360° range of angle of attack.
 
 ### Upgrading from NeuralFoil 0.3
 
@@ -115,7 +115,7 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | Arrays of length 1 for scalar inputs | Numbers. `aero["CL"][0]` still works, with a `DeprecationWarning`. Loops, `len()`, `np.concatenate()`, and an index on a computed value such as `aero["CL"] / aero["CD"]` do not: remove them, or pass `alpha=[5]` to get arrays. PyTorch needs `float(aero["CL"])` |
 | Boundary layer always returned | Only with `include_boundary_layer=True`. Without it, reading an old key such as `aero["upper_bl_H_0"]` evaluates the model a second time |
 | `get_aero_from_airfoil(airfoil, 5, 1e6, 9)` | `get_aero_from_airfoil(airfoil, 5, 1e6, n_crit=9)`: arguments after `Re` are keyword-only |
-| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case: `pd.DataFrame({key: aero[key] for key in ("CL", "CD", "CM")})` does |
+| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case. For arrays, `pd.DataFrame({key: aero[key] for key in ("CL", "CD", "CM")})` does |
 | JAX and PyTorch arrays gave NumPy results | They give arrays of the same library, in a plain dictionary with the new keys only |
 | No Mach number | `mach=0.3` |
 | Python 3.10+ | Python 3.11+ |
