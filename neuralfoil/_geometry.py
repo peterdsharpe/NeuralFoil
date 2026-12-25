@@ -2,6 +2,7 @@
 
 import math
 from collections.abc import Sequence
+from types import NoneType
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -63,8 +64,8 @@ def fit_kulfan_parameters(
     Several airfoils are an array with the shape (..., n_points, 2), or a list of arrays that can
     have different numbers of points. Then, each result has the shape of the leading axes.
     """
-    is_list = isinstance(coordinates, (list, tuple)) and len(coordinates) > 0
-    if is_list and getattr(coordinates[0], "ndim", 0) == 2:
+    first = coordinates[0] if isinstance(coordinates, (list, tuple)) and coordinates else None
+    if not isinstance(first, (list, tuple, float, int, NoneType)) and first.ndim == 2:
         fits = join(*[_fit(points, conditions) for points in coordinates])
         fit = library(fits).stack(fits, -2)
     else:

@@ -255,6 +255,7 @@ def test_export_for_any_number_of_airfoils():
     np.testing.assert_allclose(exported.call(airfoils), expected, rtol=1e-9)
 
 
+@pytest.mark.filterwarnings("ignore:.*torch.jit.script:FutureWarning")  # From PyTorch itself
 def test_torch_forward_mode_in_single_precision():
     """PyTorch gives a 0-d tensor times a number a derivative in double precision."""
     torch = Torch().torch
