@@ -120,17 +120,18 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     is_upper = index <= xp.where(distance < 0, nose - 1, nose)
 
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
-    # Real trailing edges are up to 0.24 chords thick. Only NumPy can always look at its values.
-    if xp is np and np.any(np.hypot(x[..., :1] - x_TE, y[..., :1] - y_TE) > chord / 2):
-        raise ValueError(
-            "The points must go around the airfoil, from trailing edge to trailing edge, but the "
-            "first and the last one are far apart."
-        )
     cos, sin = (x_TE - x_LE) / chord, (y_TE - y_LE) / chord
     x, y = (
         ((x - x_LE) * cos + (y - y_LE) * sin) / chord,
         ((y - y_LE) * cos - (x - x_LE) * sin) / chord,
     )
+    # In real airfoils, both ends are at the trailing edge, within 0.5% of the chord. Only NumPy can
+    # always look at its values.
+    if xp is np and np.any(np.abs(x[..., 0] - 1) > 0.05):
+        raise ValueError(
+            "The points must go around the airfoil, from trailing edge to trailing edge, but the "
+            "first and the last one are far apart along the chord."
+        )
 
     # Least squares. The shape functions are nearly dependent, and few points do not determine all
     # weights, so prefer small ones a little: this adds the rows of a small multiple of the identity.
