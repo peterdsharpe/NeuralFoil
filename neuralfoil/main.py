@@ -70,7 +70,7 @@ def get_aero_from_kulfan_parameters(
     xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
-) -> dict[str, Array | dict]:
+) -> dict[str, Any]:
     """
     Predict aerodynamic coefficients and boundary-layer properties from Kulfan parameters.
 
@@ -297,7 +297,7 @@ def get_aero_from_airfoil(
     xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
-) -> dict[str, Array | dict]:
+) -> dict[str, Any]:
     """
     Predict aerodynamics for an airfoil name, or an AeroSandbox Airfoil or KulfanAirfoil.
 
@@ -347,7 +347,7 @@ def get_aero_from_coordinates(
     xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
-) -> dict[str, Array | dict]:
+) -> dict[str, Any]:
     """
     Predict aerodynamics from Selig-ordered airfoil coordinates.
 
@@ -402,7 +402,7 @@ def get_aero_from_dat_file(
     xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
-) -> dict[str, Array | dict]:
+) -> dict[str, Any]:
     """
     Predict aerodynamics from a standard Selig ``.dat`` file.
 
