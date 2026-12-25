@@ -30,12 +30,14 @@ else:
 
 ModelSize = Literal["xsmall", "small", "medium", "large", "xlarge"]
 MODEL_SIZES: tuple[ModelSize, ...] = get_args(ModelSize)
-"""The sizes of the networks, from the fastest to the most accurate. "large" is the default."""
+"""The sizes of the networks, from the fastest to the most accurate: "xsmall", "small", "medium",
+"large" (the default), and "xlarge"."""
 
 _MODEL_DIR = Path(__file__).parent / "models"
 
 bl_x_points = _spec.BL_X_POINTS
-"""The 32 stations of the boundary layer on each side of an airfoil, as a fraction of the chord."""
+"""The 32 stations of the boundary layer on each side of an airfoil, as a fraction of the chord. They
+are the centers of 32 equal steps: 0.016, 0.047, ..., 0.984."""
 
 
 def _read_once(function: Callable) -> Callable:
@@ -115,7 +117,8 @@ def get_aero_from_kulfan_parameters(
         A dictionary. For a single case (numbers, and weights of shape ``(8,)``), its values are
             numbers. Otherwise, they have the shape of the inputs, broadcast together.
 
-            - "analysis_confidence": How much the network trusts this result, from 0 to 1.
+            - "analysis_confidence": From 0 to 1. Roughly, how likely XFoil is to find a solution,
+              lowered far from the training data. It is not an estimate of the error.
             - "CL": Lift coefficient.
             - "CD": Drag coefficient.
             - "CM": Moment coefficient about the quarter chord, positive nose up.
@@ -136,7 +139,8 @@ def get_aero_from_kulfan_parameters(
         >>> import aerosandbox as asb, neuralfoil as nf
         >>> shape = asb.Airfoil("naca4412").to_kulfan_airfoil().kulfan_parameters
         >>> aero = nf.get_aero_from_kulfan_parameters(shape, alpha=5, Re=1e6)
-        >>> aero["CL"], aero["CD"], aero["CM"]
+        >>> print(f"CL = {aero['CL']:.2f}, CD = {aero['CD']:.4f}")
+        CL = 1.01, CD = 0.0078
     """
     model_size = current_model_size(model_size)
     if model_size not in MODEL_SIZES:
@@ -306,15 +310,16 @@ def get_aero_from_airfoil(
             the usual Reynolds number.
 
     Returns:
-        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
-        (0.25, 0) of the coordinates.
+        The same dictionary as ``get_aero_from_kulfan_parameters()``, with "CM" about the point
+            (0.25, 0) of the coordinates.
 
     Examples:
         One airfoil at one angle, and a table of two airfoils at three angles:
 
         >>> import numpy as np, neuralfoil as nf
         >>> aero = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
-        >>> aero["CL"] / aero["CD"]
+        >>> print(f"CL = {aero['CL']:.2f}, CD = {aero['CD']:.4f}")
+        CL = 1.03, CD = 0.0079
         >>> alpha = np.array([0, 5, 10])
         >>> table = nf.get_aero_from_airfoil(["naca4412", "e387"], alpha[:, None], Re=1e6)
         >>> table["CL"].shape
@@ -372,8 +377,8 @@ def get_aero_from_coordinates(
             Reynolds number.
 
     Returns:
-        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
-        (0.25, 0) of the coordinates.
+        The same dictionary as ``get_aero_from_kulfan_parameters()``, with "CM" about the point
+            (0.25, 0) of the coordinates.
 
     Examples:
         >>> import numpy as np, neuralfoil as nf
@@ -434,8 +439,8 @@ def get_aero_from_dat_file(
             Reynolds number.
 
     Returns:
-        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
-        (0.25, 0) of the coordinates.
+        The same dictionary as ``get_aero_from_kulfan_parameters()``, with "CM" about the point
+            (0.25, 0) of the coordinates.
 
     Examples:
         >>> import neuralfoil as nf
