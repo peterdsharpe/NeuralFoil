@@ -34,11 +34,13 @@ def _shape_functions(x: Array, is_upper: Array) -> Array:
     # The slope of sqrt(x) is infinite at x = 0, which would make all derivatives NaN.
     sqrt_x = xp.where(x > 0, xp.sqrt(xp.where(x > 0, x, 1.0)), 0.0)
     n = N_WEIGHTS_PER_SIDE - 1
-    shapes = [sqrt_x * (1 - x) * math.comb(n, i) * x**i * (1 - x) ** (n - i) for i in range(n + 1)]
-    return xp.stack(
+    shapes = [math.comb(n, i) * x**i * (1 - x) ** (n - i) for i in range(n + 1)]
+    x, sqrt_x, is_upper = x[..., None], sqrt_x[..., None], is_upper[..., None]
+    shapes = sqrt_x * (1 - x) * xp.stack(shapes, axis=-1)
+    return xp.concatenate(
         [
-            *(xp.where(is_upper, shape, 0.0) for shape in shapes),
-            *(xp.where(is_upper, 0.0, shape) for shape in shapes),
+            xp.where(is_upper, shapes, 0.0),
+            xp.where(is_upper, 0.0, shapes),
             x * xp.clip(1 - x, 0, None) ** (n + 1.5),
             xp.where(is_upper, x / 2, -x / 2),
         ],
