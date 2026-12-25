@@ -24,6 +24,7 @@ package_info_page: false
 keyboard_nav: false
 attribution: false
 skill: {enabled: false}
+changelog: false  # GitHub's releases have it
 quarto:
   format:
     html:

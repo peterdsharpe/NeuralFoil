@@ -107,9 +107,11 @@ The sizes are now `"xsmall"`, `"small"`, `"medium"`, `"large"` and `"xlarge"`. T
 **Since 0.4.1**, four things are new:
 
 - **The fit of the shape is more careful**, for names, files and coordinates. Between 0° and 10°, the drag changes by less than 1% in three of four cases. At larger angles it often changes by more, and for a few airfoils it changes a lot. So if you compare with drag values from 0.4.0 or 0.4.1, compute them again. Results from Kulfan parameters stay the same.
-- **0.4.3 repairs two mistakes of 0.4.2.** That version accepted outlines without a piece of one side, which now raise a `ValueError` again. And airfoils with about 20 points, crowded at the nose, got several times too much drag. If you used 0.4.2 with such coordinates, compute them again.
+- **0.4.3 repairs three mistakes of 0.4.2.** Outlines without a piece of one side raise a `ValueError` again. Airfoils with about 20 points, crowded at the nose, got several times too much drag. And for coordinates made from Kulfan parameters, the drag was off by 1% or more at large angles. If you used 0.4.2 with such coordinates, compute them again.
 - **The confidence falls faster above Mach 0.7.**
 - **JAX arrays and PyTorch tensors** give results of the same library, in a plain dictionary with the new keys only. Before, also in 0.3, you got NumPy arrays.
+
+The changes of each version from 0.4.3 on are in [its release on GitHub](https://github.com/peterdsharpe/NeuralFoil/releases).
 
 ## What is new
 

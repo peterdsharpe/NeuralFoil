@@ -67,4 +67,4 @@ for file, page in pages.items():
             problems.append(f"{file.relative_to(SITE)}: no such place on the page: {link}")
 
 print(f"{len(pages)} pages with {n_links} links within the site, {len(problems)} faults")
-sys.exit("\n".join(sorted(problems)))
+sys.exit("\n".join(sorted(problems)) or 0)
