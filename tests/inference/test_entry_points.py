@@ -3,6 +3,7 @@
 import inspect
 import subprocess
 import sys
+from pathlib import Path
 
 import aerosandbox as asb
 import casadi as ca
@@ -312,6 +313,31 @@ def test_coordinates_can_have_two_rows(airfoil):
     expected = nf.get_aero_from_coordinates(airfoil.coordinates, alpha=ALPHA, Re=RE)
     actual = nf.get_aero_from_coordinates(airfoil.coordinates.T, alpha=ALPHA, Re=RE)
     np.testing.assert_allclose(actual["CL"], expected["CL"], rtol=1e-12)
+
+
+def test_several_airfoils_at_once():
+    """Airfoils with different numbers of points, each with its own angle and Reynolds number."""
+    airfoils = ["naca4412", "E387", asb.Airfoil("s1223").repanel(40)]
+    alpha, Re = np.array([1.0, 3.0, 5.0]), np.array([1e5, 1e6, 5e6])
+    options = {"mach": 0.2, "include_boundary_layer": True}
+    actual = nf.get_aero_from_airfoil(airfoils, alpha=alpha, Re=Re, **options)
+    for i, airfoil in enumerate(airfoils):
+        expected = nf.get_aero_from_airfoil(airfoil, alpha=alpha[i], Re=Re[i], **options)
+        for key_path in (("CL",), ("CD",), ("CM",), ("boundary_layer", "lower", "theta")):
+            np.testing.assert_allclose(
+                _spec.get_key_path(actual, key_path)[i],
+                _spec.get_key_path(expected, key_path),
+                rtol=1e-9,
+            )
+
+    table = nf.get_aero_from_airfoil(airfoils, alpha=alpha[:, None], Re=Re, **options)
+    np.testing.assert_allclose(np.diag(table["CL"]), actual["CL"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("airfoil", [Path("naca4412.dat"), np.ones((50, 2))], ids=["path", "array"])
+def test_other_kinds_of_airfoils_raise(airfoil):
+    with pytest.raises(TypeError, match="get_aero_from_dat_file"):
+        nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=RE)
 
 
 @pytest.mark.filterwarnings("ignore:Airfoil unknown")

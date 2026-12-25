@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from functools import partial
+from collections.abc import Callable, Sequence
+from functools import cache, partial, wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
@@ -17,7 +18,6 @@ from neuralfoil._arrays import (
     library,
     rows,
     stack_features,
-    torch_is_compiling,
 )
 from neuralfoil._artifact import ModelArtifact, load_model_artifact
 from neuralfoil._compat import AeroResult, current_model_size, number_or_array
@@ -39,14 +39,24 @@ _MODEL_DIR = Path(__file__).parent / "models"
 bl_x_points = _spec.BL_X_POINTS
 
 
-_models: dict[ModelSize, ModelArtifact] = {}
+def _read_once(function: Callable) -> Callable:
+    """Keep the results of a function that reads files, for later calls and as constants."""
+    cached = cache(function)
+
+    @wraps(function)
+    def read(name: str) -> Any:
+        return cached(name)
+
+    # This is all that torch.compiler.assume_constant_result() does. torch.compile cannot trace
+    # reading a file, and does not heed this mark on the result of `cache()` itself.
+    read._dynamo_marked_constant = True
+    return read
 
 
+@_read_once
 def _load_model(model_size: ModelSize) -> ModelArtifact:
-    """Load one model artifact on first use, then retain it for later calls."""
-    if model_size not in _models:
-        _models[model_size] = load_model_artifact(_MODEL_DIR / f"nn-{model_size}.npz")
-    return _models[model_size]
+    """Load one model artifact."""
+    return load_model_artifact(_MODEL_DIR / f"nn-{model_size}.npz")
 
 
 def get_aero_from_kulfan_parameters(
@@ -238,6 +248,7 @@ def get_aero_from_kulfan_parameters(
     )
 
 
+@_read_once
 def _find_airfoil(name: str) -> Airfoil:
     """Look up a NACA 4-digit or UIUC database airfoil, such as "NACA 4412", "E387" or "clarky"."""
     from aerosandbox import Airfoil
@@ -263,13 +274,20 @@ def _find_airfoil(name: str) -> Airfoil:
     )
 
 
-# torch.compile cannot trace reading a file, so it must take these results as constants. This is all
-# that torch.compiler.assume_constant_result() does, but without importing PyTorch.
-_load_model._dynamo_marked_constant = _find_airfoil._dynamo_marked_constant = True
+def _get_coordinates(airfoil: str | Airfoil) -> Array:
+    if isinstance(airfoil, str):
+        return _find_airfoil(airfoil).coordinates
+    if not hasattr(airfoil, "coordinates"):
+        raise TypeError(
+            f"An airfoil is a name or an AeroSandbox Airfoil, not a {type(airfoil).__name__}: use "
+            "get_aero_from_coordinates() or get_aero_from_dat_file()."
+        )
+    airfoil.x()  # Explains why an airfoil has no coordinates, such as an unknown name
+    return airfoil.coordinates
 
 
 def get_aero_from_airfoil(
-    airfoil: str | Airfoil | KulfanAirfoil,
+    airfoil: str | Airfoil | KulfanAirfoil | Sequence[str | Airfoil],
     alpha: float | Array,
     Re: float | Array,
     *,
@@ -285,7 +303,8 @@ def get_aero_from_airfoil(
 
     Args:
         airfoil: The geometry to analyze. A name can be any NACA 4-digit airfoil, such as
-            "naca4412", or any airfoil in the UIUC database, such as "e387".
+            "naca4412", or any airfoil in the UIUC database, such as "e387". A list of airfoils
+            broadcasts like an array: with one ``alpha`` and ``Re`` for each airfoil, for example.
         Re: Reynolds number per unit length of the geometry's coordinates. If the chord is 1,
             this is the usual Reynolds number.
 
@@ -303,8 +322,6 @@ def get_aero_from_airfoil(
         "model_size": current_model_size(model_size),
         "include_boundary_layer": include_boundary_layer,
     }
-    if isinstance(airfoil, str):
-        return get_aero_from_coordinates(_find_airfoil(airfoil).coordinates, alpha, Re, **options)
     if (
         isinstance(airfoil, KulfanAirfoil)
         and (airfoil.N1, airfoil.N2) == (0.5, 1.0)
@@ -312,12 +329,15 @@ def get_aero_from_airfoil(
         and len(rows(airfoil.lower_weights)) == _spec.N_WEIGHTS_PER_SIDE
     ):
         return get_aero_from_kulfan_parameters(airfoil.kulfan_parameters, alpha, Re, **options)
-    airfoil.x()  # Explains why an airfoil has no coordinates, such as an unknown name
-    return get_aero_from_coordinates(airfoil.coordinates, alpha, Re, **options)
+    if isinstance(airfoil, (list, tuple)):
+        coordinates = [_get_coordinates(item) for item in airfoil]
+    else:
+        coordinates = _get_coordinates(airfoil)
+    return get_aero_from_coordinates(coordinates, alpha, Re, **options)
 
 
 def get_aero_from_coordinates(
-    coordinates: Array,
+    coordinates: Array | Sequence[Array],
     alpha: float | Array,
     Re: float | Array,
     *,
@@ -333,7 +353,9 @@ def get_aero_from_coordinates(
 
     Args:
         coordinates: An array with shape ``(n_points, 2)``, beginning at the upper
-            trailing edge and ending at the lower trailing edge, or in the reverse order.
+            trailing edge and ending at the lower trailing edge, or in the reverse order. For
+            several airfoils, an array with shape ``(n_airfoils, n_points, 2)``, or a list of arrays
+            if their numbers of points differ. They broadcast with the operating conditions.
         Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is
             the usual Reynolds number.
 
@@ -341,9 +363,8 @@ def get_aero_from_coordinates(
 
     Returns: See ``get_aero_from_kulfan_parameters()``.
     """
-    if torch_is_compiling():  # The fit needs functions of NumPy that it cannot trace
-        coordinates, *_ = join(coordinates, alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
-    kulfan_parameters, placement = fit_kulfan_parameters(coordinates)
+    conditions = (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
+    kulfan_parameters, placement = fit_kulfan_parameters(coordinates, conditions)
     alpha, Re, *placement = join(alpha, Re, *placement)
     x_leading_edge, y_leading_edge, chord, incidence = placement
     aero = get_aero_from_kulfan_parameters(

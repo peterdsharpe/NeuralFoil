@@ -1,11 +1,21 @@
 """Fit Kulfan parameters to the coordinates of an airfoil, in the array library of the coordinates."""
 
 import math
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 import numpy as np
 
-from neuralfoil._arrays import Array, as_like, full_precision, is_casadi, is_torch, join, library
+from neuralfoil._arrays import (
+    Array,
+    as_like,
+    full_precision,
+    is_casadi,
+    is_torch,
+    join,
+    library,
+    torch_is_compiling,
+)
 from neuralfoil._spec import N_WEIGHTS_PER_SIDE
 
 
@@ -45,19 +55,40 @@ _BASIS = np.linalg.inv(np.linalg.qr(_reference / math.sqrt(len(_angles)), mode="
 _RIDGE = 1e-9 * _BASIS.T @ _BASIS
 
 
-def fit_kulfan_parameters(coordinates: Any) -> tuple[dict[str, Array], Placement]:
+def fit_kulfan_parameters(
+    coordinates: Any, conditions: Sequence[Any] = ()
+) -> tuple[dict[str, Any], Placement]:
     """
     Fit Kulfan parameters to points around an airfoil that start at either trailing edge.
 
-    The coordinates have the shape (..., n_points, 2), and the results one more value for each
-    airfoil in the last axes.
+    Several airfoils are an array with the shape (..., n_points, 2), or a list of arrays that can
+    have different numbers of points. Then, each result has the shape of the leading axes.
     """
+    is_list = isinstance(coordinates, (list, tuple)) and len(coordinates) > 0
+    if is_list and getattr(coordinates[0], "ndim", 0) == 2:
+        fits = join(*[_fit(points, conditions) for points in coordinates])
+        fit = library(fits).stack(fits, -2)
+    else:
+        fit = _fit(coordinates, conditions)
+    values = [fit[..., i] for i in range(fit.shape[-1])]
+    n = N_WEIGHTS_PER_SIDE
+    return {
+        "upper_weights": values[:n],
+        "lower_weights": values[n : 2 * n],
+        "leading_edge_weight": values[2 * n],
+        "TE_thickness": values[2 * n + 1],
+    }, Placement(*values[2 * n + 2 :])
+
+
+def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
+    """Return the Kulfan parameters and the placement in the last axis of one array."""
     if is_casadi(coordinates):
         raise TypeError(
             "CasADi cannot search symbolic coordinates for the leading edge: use "
             "get_aero_from_kulfan_parameters()."
         )
-    coordinates = join(coordinates)[0]
+    # torch.compile cannot trace all of NumPy's functions, so let the coordinates join its tensors.
+    coordinates, *_ = join(coordinates, *(conditions if torch_is_compiling() else ()))
     if coordinates.ndim < 2 or 2 not in coordinates.shape[-2:]:
         raise ValueError(
             f"The coordinates of an airfoil must have the shape (n_points, 2), not "
@@ -110,11 +141,5 @@ def fit_kulfan_parameters(coordinates: Any) -> tuple[dict[str, Array], Placement
         thickening = inverse @ basis[-1] @ basis.T
         weights = weights - thickening * xp.clip(weights[..., -1:], None, 0) / thickening[..., -1:]
 
-    n = N_WEIGHTS_PER_SIDE
-    placement = (x_LE, y_LE, chord, -xp.arctan2(sin, cos) * (180 / math.pi))
-    return {
-        "upper_weights": [weights[..., i] for i in range(n)],
-        "lower_weights": [weights[..., i] for i in range(n, 2 * n)],
-        "leading_edge_weight": weights[..., -2],
-        "TE_thickness": weights[..., -1],
-    }, Placement(*(value[..., 0] for value in placement))
+    placement = Placement(x_LE, y_LE, chord, -xp.arctan2(sin, cos) * (180 / math.pi))
+    return xp.concatenate([weights, *placement], axis=-1)
