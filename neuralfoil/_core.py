@@ -48,6 +48,15 @@ def squareplus(x: Array) -> Array:
     return xp.where(x >= 0, 0.5 * (x + root), 0.5 / (root + xp.abs(x)))
 
 
+def _at_least_zero(x: Array) -> Array:
+    return library(x).where(x < 0, 0.0, x)  # Unlike `clip`, keeps the full slope at 0 everywhere
+
+
+def _between_zero_and_one(x: Array) -> Array:
+    x = _at_least_zero(x)
+    return library(x).where(abs(x) > 1, 1.0, x)  # `abs` for complex steps from 1
+
+
 def encode_inputs(
     kulfan_parameters: dict[str, Array],
     alpha: Array | float,
@@ -59,6 +68,9 @@ def encode_inputs(
 ) -> list[Array | float]:
     """
     Transform physical inputs into the schema-ordered input latent columns.
+
+    Values beyond a physical limit count as the limit. For example, a forced transition behind the
+    trailing edge is none. The networks have never seen such values, and can give absurd results.
 
     Columns are returned unstacked (each is a scalar or vector of case values),
     since vectorization/broadcasting policy is the caller's concern.
@@ -76,14 +88,14 @@ def encode_inputs(
                 kulfan_parameters["leading_edge_weight"],
             ),
             ("kulfan_parameters", "TE_thickness"): (
-                kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE,
+                _at_least_zero(kulfan_parameters["TE_thickness"]) * _spec.TE_THICKNESS_SCALE,
             ),
             ("alpha",): (sind(2 * alpha), cosd(alpha), 1 - cosd(alpha) ** 2),
             ("Re",): ((library(Re).log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
             ("mach",): (mach,),
-            ("n_crit",): ((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,),
-            ("xtr_upper",): (xtr_upper,),
-            ("xtr_lower",): (xtr_lower,),
+            ("n_crit",): ((_at_least_zero(n_crit) - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,),
+            ("xtr_upper",): (_between_zero_and_one(xtr_upper),),
+            ("xtr_lower",): (_between_zero_and_one(xtr_lower),),
         },
     )
 

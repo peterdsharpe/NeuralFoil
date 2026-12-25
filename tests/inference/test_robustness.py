@@ -40,6 +40,35 @@ def test_invalid_model_size_raises():
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=5.0, Re=1e6, model_size="gigantic")
 
 
+@pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
+@pytest.mark.parametrize(
+    "key, value, limit",
+    [
+        ("TE_thickness", -0.001, 0.0),
+        ("n_crit", -5.0, 0.0),
+        ("xtr_upper", 2.0, 1.0),
+        ("xtr_lower", -0.5, 0.0),
+    ],
+)
+def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value, limit):
+    """A forced transition behind the trailing edge is none, for example."""
+
+    def drag(x):
+        conditions = {"alpha": 3.0, "Re": 1e6, "model_size": model_size}
+        kulfan_parameters = KULFAN
+        if key in KULFAN:
+            kulfan_parameters = KULFAN | {key: x}
+        else:
+            conditions[key] = x
+        return nf.get_aero_from_kulfan_parameters(kulfan_parameters, **conditions)["CD"]
+
+    assert drag(value) == drag(limit)
+    # At the limit itself, the derivative is that toward the valid side.
+    inside = limit + (1e-9 if limit == 0 else -1e-9)
+    slope = np.imag(drag(np.array(limit + 1e-30j))) / 1e-30
+    np.testing.assert_allclose(slope, (drag(inside) - drag(limit)) / (inside - limit), rtol=1e-2)
+
+
 def test_mismatched_vector_lengths_raise():
     with pytest.raises(ValueError, match="broadcast"):
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=np.linspace(0, 5, 3), Re=np.full(4, 1e6))
