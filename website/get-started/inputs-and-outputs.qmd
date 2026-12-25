@@ -1,0 +1,248 @@
+---
+title: Inputs and outputs
+description: "Every input and output of NeuralFoil with its unit, sign, range and default: Reynolds number, n_crit, transition, Kulfan parameters, moment and boundary layer."
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+This page is for looking things up: you can skip it now and come back. All four functions of NeuralFoil take the same flow conditions and return the same dictionary. They differ only in how you give the airfoil:
+
+- `get_aero_from_airfoil`: a name (NACA with four digits, or from the UIUC database), or an `Airfoil` from AeroSandbox
+- `get_aero_from_dat_file`: the path of a `.dat` file
+- `get_aero_from_coordinates`: an array of points with the shape `(n_points, 2)`, [in the right order](../get-started/first-result.qmd#own-airfoil)
+- `get_aero_from_kulfan_parameters`: a dictionary of [Kulfan parameters](#kulfan-parameters)
+
+The airfoil, `alpha` and `Re` come first, in this order. Everything else has a default, and must be given by its name:
+
+```{python}
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil("naca4412", 5, 1e6, mach=0.3, n_crit=12)
+
+print(f"CL = {aero['CL']:.3f}, CD = {aero['CD']:.5f}")
+```
+
+## Inputs
+
+| Input | Meaning |
+|:--|:--|
+| `alpha` | Angle of attack in **degrees**, between the wind and the x-axis of the coordinates. Positive: nose up. Must be given. |
+| `Re` | [Reynolds number](#reynolds-number), per unit length of the coordinates. Must be given. |
+| `mach` | Mach number of the freestream, the undisturbed air far away. Default: 0. |
+| `n_crit` | [How calm the air is](#n-crit): lower is rougher. Default: 9. |
+| `xtr_upper`, `xtr_lower` | [Forced transition](#forced-transition) at this x/c on the upper or lower side. Default: 1, which means none. |
+| `model_size` | `"xsmall"`, `"small"`, `"medium"`, `"large"` or `"xlarge"`: a larger network is [slower and more accurate](../guides/accuracy-and-speed.qmd). Default: `"large"`. |
+| <code>include_<wbr>boundary_<wbr>layer</code> | Whether to add the [boundary layer](#boundary-layer) to the result. Default: `False`. |
+
+: {tbl-colwidths="[40,60]"}
+
+All numbers can also be lists or arrays: [Tables, many airfoils, and other libraries](../get-started/tables-and-libraries.qmd) shows how they combine.
+
+NeuralFoil learned from cases in these ranges:
+
+| Input | Training data |
+|:----|:------|
+| `alpha` | up to about ±40°, most within ±20° |
+| `Re` | mostly 10³ to 10⁸ |
+| `mach` | 0 to 0.7 |
+| `n_crit` | 0 to 18 |
+| `xtr_upper`, `xtr_lower` | 0 to 1 |
+
+**Outside of them you still get an answer, without a warning.** It can be very wrong. Look at `analysis_confidence`, and read [Limits](../guides/limits.qmd). Values that cannot exist, such as a negative `n_crit` or a transition behind the trailing edge, count as the nearest possible value.
+
+## Outputs
+
+The result is a dictionary:
+
+| Key | Meaning |
+|:--|:--|
+| `"CL"` | Lift coefficient. Positive: up. |
+| `"CD"` | Drag coefficient, always positive |
+| `"CM"` | Moment coefficient about [the point (0.25, 0)](#moment). Positive: turns the nose up. |
+| `"transition"` | Where the flow becomes turbulent, as x/c from 0 to 1. A dictionary with `"upper"` and `"lower"`. 1: laminar up to the trailing edge. |
+| <code>\"analysis_<wbr>confidence\"</code> | From 0 to 1: roughly, how likely XFoil is to find a solution, lowered far from the training data. [Not an estimate of the error.](../guides/limits.qmd#confidence) |
+| <code>\"boundary_<wbr>layer\"</code> | [Profiles along both sides](#boundary-layer), only if you ask for them |
+
+: {tbl-colwidths="[40,60]"}
+
+None of them has a unit. Lift is perpendicular to the wind, and drag is along it. With the density ρ and the speed V, the lift per length of span is CL · ½ρV² · chord, and the moment per length of span is CM · ½ρV² · chord².
+
+## Reynolds number
+
+`Re` belongs to **one unit of length of your coordinates**. If the chord is 1, as in most airfoil files, this is the usual Reynolds number, and there is nothing to think about.
+
+A drawing in millimeters is different. Take an airfoil with a chord of 200 mm at a Reynolds number of 200,000. One unit of its coordinates is one millimeter, so `Re` is 200,000 / 200 = 1,000:
+
+```{python}
+import aerosandbox as asb
+import numpy as np
+
+drawing = 200 * asb.Airfoil("naca4412").coordinates  # in mm
+chord = np.ptp(drawing[:, 0])  # largest x minus smallest x
+
+in_mm = nf.get_aero_from_coordinates(drawing, alpha=5, Re=2e5 / chord)
+scaled = nf.get_aero_from_coordinates(drawing / chord, alpha=5, Re=2e5)
+
+print(f"In mm:      CD = {in_mm['CD']:.4f}, CM = {in_mm['CM']:.3f}")
+print(f"Chord of 1: CD = {scaled['CD']:.4f}, CM = {scaled['CM']:.3f}")
+```
+
+The drag agrees. The moment does not, because the point (0.25, 0) of the drawing is a quarter of a millimeter behind the nose, not a quarter of the chord. **So divide the coordinates by the chord first**, with the nose at (0, 0). Then everything has its usual meaning.
+
+## Moment
+
+`CM` is about the point (0.25, 0) in the coordinates that you give. For an airfoil from (0, 0) to (1, 0), this is the quarter chord, the usual reference.
+
+For the moment about another point x on the chord line, add the normal force times the distance, here 0.40 − 0.25:
+
+```{python}
+aero = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
+alpha = np.radians(5)
+CN = aero["CL"] * np.cos(alpha) + aero["CD"] * np.sin(alpha)  # normal force
+
+print(f"CM about 25% of the chord: {aero['CM']:.3f}")
+print(f"CM about 40% of the chord: {aero['CM'] + 0.15 * CN:.3f}")
+```
+
+## Calm or rough air: `n_crit` {#n-crit}
+
+A laminar boundary layer becomes turbulent when small waves in it have grown enough. `n_crit` says how much: by a factor of e^n_crit^. In calm air the waves start small, so they may grow longer, and `n_crit` is high. These values come from the [manual of XFoil](https://web.mit.edu/drela/Public/web/xfoil/xfoil_doc.txt):
+
+| Situation | `n_crit` |
+|:--|:--|
+| Sailplane | 12 to 14 |
+| Motor glider | 11 to 13 |
+| Clean wind tunnel | 10 to 12 |
+| Average wind tunnel | 9 (the default) |
+| Dirty wind tunnel | 4 to 8 |
+
+At 5°, rougher air moves the transition of the NACA 4412 forward, and the drag grows:
+
+```{python}
+for n_crit in [4, 9, 13]:
+    aero = nf.get_aero_from_airfoil("naca4412", 5, 1e6, n_crit=n_crit)
+    x_tr = aero["transition"]["upper"]
+    print(f"n_crit {n_crit:2}: transition at {x_tr:.2f}, CD = {aero['CD']:.4f}")
+```
+
+At low Reynolds numbers it can be the other way around. [Can a strip of tape make a wing better?](../tutorials/turbulator.html) shows why.
+
+## Forced transition
+
+Dirt, a rivet line or a strip of tape can make the flow turbulent earlier. Give the place as a fraction of the chord:
+
+```{python}
+free = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
+strip = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6, xtr_upper=0.1)
+
+for name, aero in [("Free", free), ("Strip at 10%", strip)]:
+    x_tr = aero["transition"]["upper"]
+    print(f"{name}: transition at {x_tr:.2f}, CD = {aero['CD']:.4f}")
+```
+
+`xtr_upper` is the latest possible place. If the flow becomes turbulent before it on its own, the strip changes nothing. NeuralFoil assumes that the strip always works. In real air, a thin strip on a small, slow wing can fail.
+
+## Boundary layer
+
+The boundary layer is the thin layer of air that the surface slows down. With `include_boundary_layer=True`, you get three profiles for each side, in `aero["boundary_layer"]["upper"]` and `["lower"]`:
+
+| Key | Meaning |
+|:--|:--|
+| `"theta"` | Momentum thickness: how much momentum the air has lost. **In chords**: multiply by the chord to get a length. |
+| `"H"` | Kinematic shape factor. No unit. At low speed, it is the displacement thickness divided by the momentum thickness: [more](../guides/questions.qmd#units). |
+| `"ue_over_vinf"` | Speed at the outer edge of the layer, divided by the speed of the freestream, **with a sign** |
+
+: {tbl-colwidths="[45,55]"}
+
+Each profile has 32 values. `nf.bl_x_points` says where they are:
+
+```{python}
+aero = nf.get_aero_from_airfoil(
+    "naca4412", alpha=10, Re=1e6, include_boundary_layer=True
+)
+upper = aero["boundary_layer"]["upper"]
+
+print("Shape of a profile:", upper["theta"].shape)
+print("First stations, x/c:", nf.bl_x_points[:3].round(3))
+print("Last station, x/c:", nf.bl_x_points[-1].round(3))
+```
+
+The stations are the same for both sides: the centers of 32 equal steps from the nose (x/c = 0) to the trailing edge (x/c = 1). There is none at the nose itself and none in the wake, so a very narrow peak of the speed at the nose can lie before the first station.
+
+**The sign of `ue_over_vinf`** follows XFoil. Air on its way to the trailing edge counts as positive on the upper side, and as negative on the lower side:
+
+```{python}
+#| fig-alt: "Edge velocity over x/c at 10 degrees: positive on the whole upper side, negative on the lower side except at the first station."
+import matplotlib.pyplot as plt
+
+lower = aero["boundary_layer"]["lower"]
+fig, ax = plt.subplots()
+ax.axhline(0, color="gray", linewidth=1)
+ax.plot(nf.bl_x_points, upper["ue_over_vinf"], "o-", markersize=4)
+ax.plot(nf.bl_x_points, lower["ue_over_vinf"], "o-", markersize=4)
+ax.text(0.45, 1.6, "Upper side", color="C0")
+ax.text(0.45, -0.6, "Lower side", color="C1")
+ax.set(title="On the lower side, rearward flow is negative",
+       ylim=(-1.2, None), xlabel="Place on the chord, x/c",
+       ylabel="ue_over_vinf")
+plt.show()
+```
+
+At 10°, the first point of the lower side is above zero. That air flows forward, around the nose and onto the upper side. The curve crosses zero at the stagnation point, where the oncoming air splits.
+
+At low speed, the pressure coefficient is `1 - ue_over_vinf**2`, and the sign does not matter. [Questions and answers](../guides/questions.qmd#pressure) has the formula for higher Mach numbers.
+
+## Shapes of the results
+
+The results have the shape of the inputs, combined by the rules of NumPy:
+
+| Inputs | Coefficients | Profiles of one side |
+|:--|:--|:--|
+| `alpha=5`, `Re=1e6` | a number | `(32,)` |
+| `alpha=[5]`, `Re=1e6` | `(1,)` | `(1, 32)` |
+| 21 angles, `Re=1e6` | `(21,)` | `(21, 32)` |
+| 21 angles, 21 Reynolds numbers | `(21,)`: pairs | `(21, 32)` |
+| `alpha[:, None]` with 21 angles, 3 Reynolds numbers | `(21, 3)`: a table | `(21, 3, 32)` |
+
+## Kulfan parameters
+
+Whatever you give, NeuralFoil first describes the shape with 18 numbers, the Kulfan parameters, also called CST. Each side is a sum of eight smooth humps, and each of its eight weights says how high one hump is. One more weight adjusts the nose, and the last number is the thickness of the trailing edge. [How it works](../guides/how-it-works.qmd#shape) has a picture.
+
+You can give these numbers yourself, for example to change a shape smoothly or to optimize it. This makes the upper side of an airfoil 10% higher:
+
+```{python}
+airfoil = asb.KulfanAirfoil("naca4412")
+parameters = airfoil.kulfan_parameters
+
+higher = parameters | {"upper_weights": 1.1 * parameters["upper_weights"]}
+for name, shape in [("Before", parameters), ("After", higher)]:
+    aero = nf.get_aero_from_kulfan_parameters(shape, alpha=5, Re=1e6)
+    print(f"{name}: CL = {aero['CL']:.3f}, CD = {aero['CD']:.5f}")
+```
+
+| Key | Meaning |
+|:--|:--|
+| `"upper_weights"`, `"lower_weights"` | Eight numbers each, from the nose to the trailing edge. On the lower side, they are mostly negative. |
+| <code>\"leading_<wbr>edge_<wbr>weight\"</code> | One number, for the shape of the nose |
+| `"TE_thickness"` | Thickness of the trailing edge, in chords |
+
+: {tbl-colwidths="[40,60]"}
+
+The chord is always 1 here, so `Re` is the usual Reynolds number. Eighteen numbers cannot hold every detail: a step, a gap at a flap, or a dent disappears. For most airfoils, the difference is small.
+
+The parameters in this example come from AeroSandbox, which fits a shape in its own way. For the NACA 4412, this alone changes the lift by one or two percent against the name `"naca4412"`, whose coordinates NeuralFoil fits itself.

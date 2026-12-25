@@ -1,0 +1,146 @@
+---
+pagetitle: "Airfoil aerodynamics in milliseconds"
+description: "Lift, drag, moment and boundary layer of almost any airfoil in milliseconds, in Python. Try it in your browser: it runs live on this page."
+page-layout: custom
+toc: false
+body-classes: front-page
+---
+
+```{=html}
+<header class="intro">
+  <h1>Airfoil aerodynamics in&nbsp;milliseconds</h1>
+  <p>NeuralFoil is a Python package that predicts the lift, drag and boundary layer of almost any airfoil. It also runs right here in your browser: move the sliders.</p>
+  <p class="actions">
+    <a class="btn btn-primary" href="get-started/first-result.html">Get started</a>
+    <a class="btn btn-outline-primary" href="tutorials/index.html">Tutorials</a>
+    <button class="btn btn-dark" title="Copy" onclick="navigator.clipboard.writeText('pip install neuralfoil'); this.lastElementChild.className = 'bi bi-check2'"><code>pip install neuralfoil</code> <i class="bi bi-copy"></i></button>
+  </p>
+</header>
+```
+
+```{python}
+#| echo: false
+from pathlib import Path
+
+from IPython.display import HTML
+
+HTML(Path("live/live.html").read_text())  # Written by live/test.mjs
+```
+
+```{=html}
+<div class="live-notes">
+<p><b>The colored layer</b> is the boundary layer, the slow air next to the surface. It is drawn to scale, as its displacement thickness. Laminar air flows in smooth sheets, and turbulent air is mixed by small swirls. Separated air no longer follows the surface. A bubble is a short separated part.</p>
+<p><b>The gray lines</b> show how the air flows around the airfoil. This page draws them from two results of NeuralFoil: the velocity at the edge of the boundary layer, and the thickness of the layer. The wind is slow (Mach 0).</p>
+<p><b>Confidence</b> says, roughly, how likely XFoil is to find an answer for this case. Above 90%, NeuralFoil is usually close to XFoil here. It does not say how close both are to reality: a real wing often stalls earlier. This page runs the size “medium” in JavaScript, with the same results as in Python.</p>
+</div>
+<script type="module" src="live/live.js"></script>
+```
+
+:::::: {.band .example}
+::::: {}
+## In Python, it is one call
+
+Name an airfoil, or give its coordinates. Angles and Reynolds numbers can be lists or arrays.
+
+```{python}
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil(
+    "naca4412", alpha=[0, 5, 10], Re=1e6
+)
+
+print("Lift:", aero["CL"].round(2))
+print("Drag:", aero["CD"].round(4))
+print("Confidence:", aero["analysis_confidence"].round(2))
+```
+
+These are the lift and drag coefficients at three angles, and the confidence, from 0 to 1. [Limits](guides/limits.qmd) shows where NeuralFoil goes wrong.
+:::::
+
+::::: {}
+## Exact derivatives
+
+Give it JAX arrays, PyTorch tensors or CasADi symbols, and you can differentiate the results. Here, JAX computes how lift / drag changes with the angle. (Run `pip install jax` first.)
+
+```{python}
+import aerosandbox as asb
+import jax
+
+shape = asb.Airfoil("naca4412").coordinates
+
+def lift_to_drag(alpha):
+    aero = nf.get_aero_from_coordinates(
+        shape, alpha=alpha, Re=1e6
+    )
+    return aero["CL"] / aero["CD"]
+
+print(f"At 5°: {lift_to_drag(5.0):.0f}")
+print(f"Per degree: {jax.grad(lift_to_drag)(5.0):+.1f}")
+```
+
+With JAX and PyTorch, this also works for every point of the shape, so an optimizer can design the airfoil: see [Let gradients shape an airfoil](tutorials/gradient-design.html).
+:::::
+::::::
+
+:::::: {.band .example}
+::::: {}
+## Close to XFoil, and much faster
+
+[XFoil](https://web.mit.edu/drela/Public/web/xfoil/) has been the standard for airfoils since the 1980s. NeuralFoil is a small neural network that learned from its results. It needs no iterations, and it always gives an answer.
+
+```{=html}
+<dl class="comparison">
+  <dt>1.1%</dt><dd>mean difference from XFoil’s drag for the same smoothed shape, on 358 airfoils that were not in the training data. In another test, where XFoil got the original coordinates, it was about 4%.</dd>
+  <dt>0.37 ms</dt><dd>for one case, once the shape is fitted. XFoil needs 33&nbsp;ms.</dd>
+  <dt>1.4 s</dt><dd>for 100,000 cases in one call. XFoil needs 55&nbsp;minutes.</dd>
+</dl>
+```
+
+[For the default size, “large”, on a server processor. NeuralFoil fits each shape with 18 numbers, which smooths it. [Accuracy, speed, and which size](guides/accuracy-and-speed.qmd) has the conditions and the other sizes.]{.small}
+:::::
+
+::::: {}
+![Lift against drag for an airfoil that was not in the training data, at five Reynolds numbers. The dotted lines are XFoil, and the others are two sizes of NeuralFoil (NF). They differ most where the flow is most delicate, at a Reynolds number of 80,000.](figures/neuralfoil_point_comparison.svg){fig-alt="Lift coefficient against drag coefficient at five Reynolds numbers. The lines of NeuralFoil and XFoil lie on top of each other, except at a Reynolds number of 80,000."}
+:::::
+::::::
+
+::: {.band}
+## Tutorials
+
+```{=html}
+<div class="cards">
+<a href="tutorials/airfoil-comparison.html"><img src="tutorials/airfoil-comparison.png" alt="" loading="lazy"><b>Which airfoil should my glider have?</b><span>Compare airfoils in one call</span></a>
+<a href="tutorials/turbulator.html"><img src="tutorials/turbulator.png" alt="" loading="lazy"><b>Can a strip of tape make a wing better?</b><span>Look into the boundary layer</span></a>
+<a href="tutorials/trust.html"><img src="tutorials/trust.png" alt="" loading="lazy"><b>When can I trust a NeuralFoil result?</b><span>Put it next to XFoil and a wind tunnel</span></a>
+<a href="tutorials/gradient-design.html"><img src="tutorials/gradient-design.png" alt="" loading="lazy"><b>Let gradients shape an airfoil</b><span>Design one with derivatives</span></a>
+</div>
+```
+:::
+
+:::::: {.band .example}
+::::: {}
+## For whole airplanes
+
+[AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/), NeuralFoil’s sister project, uses it for the wings of whole airplanes. It also adds flaps, stalled flow at any angle, and transonic speeds.
+:::::
+
+::::: {}
+## Cite NeuralFoil
+
+It is free, under the [MIT license](https://github.com/peterdsharpe/NeuralFoil/blob/HEAD/LICENSE.txt). In a paper, please cite [the article about it](https://arxiv.org/abs/2503.16323):
+
+``` {.bibtex}
+@misc{neuralfoil_paper,
+  title = {{NeuralFoil}: An Airfoil Aerodynamics
+           Analysis Tool Using Physics-Informed
+           Machine Learning},
+  author = {Peter Sharpe and R. John Hansman},
+  year = {2025},
+  eprint = {2503.16323},
+  archivePrefix = {arXiv},
+  primaryClass = {physics.flu-dyn},
+  url = {https://arxiv.org/abs/2503.16323},
+}
+```
+:::::
+::::::

@@ -1,0 +1,327 @@
+/* The front page, on top of style.scss: the text above the live airfoil, and the live airfoil */
+
+/*-- scss:rules --*/
+:root {
+  --laminar: #1e8cf0;
+  --turbulent: #f09a1a;
+  --warning: #b45309;
+}
+
+body.quarto-dark {
+  --laminar: #3d9df5;
+  --turbulent: #ffab2e;
+  --warning: #ffb74d;
+}
+
+.front-page #quarto-content > .intro { // Quarto sets the padding of everything in there
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: clamp(1.2rem, 3.2vh, 2.6rem) 1.25rem 1.2rem;
+  font-size: 1.12rem;
+  text-align: center;
+
+  h1 {
+    margin: 0;
+    font-size: clamp(2.1rem, 4.4vw, 3.5rem);
+    line-height: 1.06;
+  }
+
+  p {
+    max-width: 44em;
+    margin: 0.7rem auto 0;
+  }
+
+  .btn {
+    margin: 0.2rem;
+  }
+
+  code {
+    background: none;
+    color: inherit;
+  }
+
+  .btn-dark {
+    border-color: #3d4d57;
+    background: #3d4d57;
+  }
+}
+
+.live {
+  display: grid;
+  grid-template: "wind polar" "form form" "numbers numbers" "python python" / minmax(0, 1fr) 336px;
+  max-width: 1240px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+
+  dl, dt, dd, form, figure {
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    font-weight: inherit;
+  }
+
+  svg {
+    display: block;
+    width: 100%;
+  }
+
+  .wind {
+    grid-area: wind;
+    position: relative;
+    border-right: 1px solid var(--line);
+
+    svg { height: 340px; }
+
+    figcaption {
+      position: absolute;
+      bottom: 0.4rem;
+      left: 0.65rem;
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.85rem;
+      padding: 0.4rem 0.6rem;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--card) 85%, transparent);
+      text-align: left;
+    }
+
+    dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 0 0.7em;
+      margin-top: 0.3rem;
+    }
+
+    dd { color: inherit; }
+
+    i {
+      display: inline-block;
+      width: 1.1em;
+      height: 0.6em;
+      margin: 0 0.35em 0 0.7em;
+      border-radius: 2px;
+
+      &:first-child { margin-left: 0; }
+      &.laminar { background: var(--laminar); }
+      &.turbulent { background: var(--turbulent); }
+      &.separated { background: repeating-linear-gradient(-45deg, var(--turbulent) 0 1.5px, transparent 1.5px 4px); }
+    }
+  }
+
+  .wind path {
+    vector-effect: non-scaling-stroke;
+  }
+
+  .airfoil { fill: currentColor; }
+  .flow { fill: none; stroke: var(--muted); stroke-opacity: 0.25; }
+  .moving { stroke-opacity: 0.7; stroke-width: 1.5; stroke-dasharray: 26 130; animation: wind 2.6s linear infinite; }
+  .laminar { fill: var(--laminar); stroke: var(--laminar); }
+  .turbulent { fill: var(--turbulent); stroke: var(--turbulent); }
+  .separated { fill-opacity: 0.25; }
+  pattern path { stroke: var(--turbulent); }
+
+  form, .numbers {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.6rem 2rem;
+    padding: 0.9rem 1.25rem;
+    border-top: 1px solid var(--line);
+  }
+
+  form {
+    grid-area: form;
+  }
+
+  label {
+    display: block;
+    font-size: 0.9rem;
+
+    span {
+      display: flex;
+      justify-content: space-between;
+      white-space: nowrap;
+    }
+
+    output { font-weight: 650; }
+    small { color: var(--muted); }
+  }
+
+  sub { line-height: 0; }
+
+  input, select {
+    display: block;
+    width: 100%;
+    height: 32px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  select {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--gd-bg-primary, transparent);
+    color: inherit;
+  }
+
+  .numbers {
+    grid-area: numbers;
+
+    dt { color: var(--muted); font-size: 0.9rem; }
+    dd { font-size: 1.7rem; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; white-space: nowrap; }
+    .hint { color: var(--muted); font-size: 0.8rem; font-weight: 400; letter-spacing: 0; }
+  }
+
+  .polar {
+    grid-area: polar;
+    align-self: center;
+    padding: 0 1rem;
+    font-size: 12px;
+
+    path { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+    .grid { stroke: var(--line); stroke-width: 1; }
+    .all { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 4; }
+    .sure { stroke: var(--accent); }
+    circle { fill: var(--turbulent); stroke: var(--card); stroke-width: 2; }
+    .title { fill: currentColor; font-weight: 650; }
+    .tick { fill: var(--muted); text-anchor: end; }
+    .angle { text-anchor: middle; }
+  }
+
+  .python {
+    display: flex;
+    grid-area: python;
+    min-width: 0;
+    margin: 0;
+    border-top: 1px solid var(--line);
+
+    code {
+      flex: 1;
+      padding: 0.8rem 1.25rem;
+      overflow-x: auto;
+      background: none;
+      color: inherit;
+      font-size: 0.85rem;
+      white-space: pre;
+      scrollbar-width: thin;
+    }
+
+    button {
+      padding: 0 1.25rem;
+      border: 0;
+      background: none;
+      color: var(--accent);
+    }
+  }
+
+  .error {
+    grid-area: form;
+    margin: 0;
+    padding: 1.2rem 1.25rem;
+    border-top: 1px solid var(--line);
+    color: var(--warning);
+  }
+
+  &.low {
+    .confidence dd { color: var(--warning); }
+    .laminar, .turbulent, .hatch { opacity: 0.45; }
+  }
+}
+
+/* Phones and tablets: the sliders right below the picture, so that both are in view */
+@media (max-width: 1199.98px) {
+  .live {
+    grid-template: "wind" "form" "numbers" "polar" "python" / minmax(0, 1fr);
+    border-width: 1px 0;
+    border-radius: 0;
+
+    .wind {
+      border: 0;
+      svg { height: clamp(210px, 48vw, 400px); }
+      figcaption { position: static; padding: 0.5rem 1.25rem 0.8rem; }
+    }
+
+    form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+
+    .numbers {
+      grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
+      gap: 0.8rem 1rem;
+      border-bottom: 1px solid var(--line);
+      dd { font-size: 1.45rem; }
+    }
+
+    .polar {
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 1rem 1.25rem;
+    }
+  }
+}
+
+/* Phones: the first slider on the first screen */
+@media (max-width: 575.98px) {
+  .front-page #quarto-content > .intro {
+    padding: 1.8rem 1.25rem 1rem;
+    font-size: 1rem;
+
+    .btn-dark { display: none; } // Nobody installs Python packages on a phone
+  }
+
+  .live .wind svg { height: 170px; }
+}
+
+@keyframes wind {
+  to { stroke-dashoffset: -156; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live .moving { display: none; }
+}
+
+.front-page .band.example section.level2 > h2 {
+  margin-top: 0 !important; // Else the headings of two columns are not level
+}
+
+.front-page figcaption {
+  color: var(--muted);
+}
+
+/* What the live airfoil shows, in three columns */
+.front-page .live-notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 0.6rem 2rem;
+  max-width: 1240px;
+  margin: 1rem auto 0;
+  padding: 0 clamp(1.25rem, 2vw, 1.5rem);
+
+  p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+  }
+}
+
+/* The four tutorials: in one row, or in two rows of two */
+.front-page .cards {
+  grid-template-columns: repeat(auto-fit, minmax(max(230px, 100% / 5), 1fr));
+
+  @media (max-width: 1199.98px) { grid-template-columns: repeat(auto-fit, minmax(max(230px, 100% / 3), 1fr)); }
+}
+
+/* Large numbers with a text beside each */
+.front-page .comparison {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 0.8rem 1.2rem;
+  margin: 1.5rem 0;
+
+  dt { color: var(--accent); font-size: 1.9rem; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; }
+  dd { margin: 0; padding: 0; }
+}

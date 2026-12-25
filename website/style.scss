@@ -1,0 +1,237 @@
+/* The look of the site, on top of Great Docs. Everything else comes from there. */
+
+/*-- scss:defaults --*/
+$font-family-sans-serif: "Inter", system-ui, sans-serif;
+$primary: #0f6bd0;
+
+/*-- scss:rules --*/
+@font-face {
+  font-family: "Inter";
+  src: url("assets/inter.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --accent: #0f6bd0;
+  --muted: #566a74;
+  --line: #dfe6ea;
+  --card: #f5f8fa;
+}
+
+/* One palette of blue-gray. Great Docs has a neutral gray, and sets it on both elements. */
+html.quarto-dark, body.quarto-dark {
+  --accent: #6ab0ff;
+  --muted: #9fb0b9;
+  --line: #2a363d;
+  --card: #1a2329;
+  --gd-bg-primary: #12191d;
+  --gd-bg-secondary: #161f24;
+  --gd-bg-tertiary: #1a2329;
+  --gd-border-color: #2a363d;
+  --gd-sidebar-bg: #12191d;
+  --gd-code-bg: #1a2329;
+}
+
+body.quarto-dark {
+  div.sourceCode {
+    border-color: var(--line) !important;
+    background: var(--gd-code-bg) !important;
+  }
+
+  #quarto-sidebar {
+    background: var(--gd-bg-secondary) !important;
+  }
+
+  // Great Docs makes all links light blue, also on blue buttons
+  .btn-primary {
+    color: white !important;
+  }
+
+  // On phones: the title of the page in the bar at the top
+  .quarto-secondary-nav :is(h1, a, li) {
+    color: var(--muted) !important;
+  }
+}
+
+/* Great Docs sets its fonts and the orange of active links element by element, hence !important */
+body, p, h1, h2, h3, h4, .navbar, .navbar .menu-text, .navbar-title, .sidebar-item-text, #TOC a, .btn, .table {
+  font-family: "Inter", system-ui, sans-serif !important;
+}
+
+body {
+  --gd-active-link: var(--accent) !important;
+  --gd-accent-blue: var(--accent) !important;
+}
+
+#quarto-sidebar a.sidebar-item-text.sidebar-link.active {
+  color: var(--accent) !important;
+}
+
+/* Links in tables would be bold typewriter text. Only names in code should be. */
+.table:not(.gd-summary-table) a:not(.gdls-code) {
+  font: inherit !important;
+  text-decoration: underline 1px !important;
+  text-underline-offset: 4px;
+}
+
+/* Keyboard users see where they are */
+:focus-visible:not([tabindex="-1"]) {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+
+/* Touch screens have no hover, which would show these buttons */
+.gd-code-copy {
+  opacity: 0.8;
+}
+
+h1, h2, h3 {
+  font-weight: 650 !important;
+  letter-spacing: -0.02em;
+}
+
+.navbar-title {
+  border: 0 !important;
+}
+
+/* Plots have a light background: turn them dark in dark mode, and keep their hues */
+body.quarto-dark #quarto-content img {
+  filter: invert(0.91) hue-rotate(180deg);
+}
+
+#quarto-content img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* The subtitle, not tight under the title */
+#title-block-header .description {
+  padding-top: 0.5rem;
+}
+
+/* Labels of folded code */
+details > summary {
+  color: var(--muted) !important;
+}
+
+/* Cards: the gallery and the front page */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 1.1rem;
+
+  a {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 1rem;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--card);
+    color: inherit;
+    text-decoration: none !important;
+
+    &:hover {
+      border-color: var(--accent);
+    }
+  }
+
+  img {
+    width: 100%;
+    aspect-ratio: 3 / 2;
+    object-fit: contain;
+    background: white;
+  }
+
+  b, span, small {
+    margin: 0.8rem 1rem 0;
+  }
+
+  span, small {
+    margin-top: 0.25rem;
+    color: var(--muted);
+    font-size: 0.9rem;
+  }
+}
+
+/* Four tutorials: two rows of two */
+.gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+}
+
+/* Cards on the overview of the guides */
+main a.section-card {
+  border-color: var(--line) !important;
+
+  .section-card-title { color: var(--accent) !important; }
+}
+
+/* Tutorials: what you need, and the buttons */
+.tutorial-bar p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.facts {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
+/* Front page */
+.front-page {
+  #quarto-content, main {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .band {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 4rem 1.5rem 0 !important;
+  }
+
+  h2 {
+    margin-top: 0;
+    border: 0;
+    font-size: 1.75rem;
+  }
+}
+
+.example {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 2.5rem;
+}
+
+/* Phones: the header in one row instead of two, and pages that never scroll sideways */
+@media (max-width: 991.98px) {
+  .navbar .navbar-toggler {
+    position: static;
+  }
+
+  .navbar .navbar-brand-container.mx-auto {
+    flex: 1 1 0;
+    margin: 0 !important;
+    justify-content: flex-start;
+  }
+
+  .navbar .quarto-navbar-tools {
+    flex: 0 0 auto;
+  }
+
+  #quarto-content {
+    overflow-x: clip;
+  }
+
+  main :not(pre) > code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .katex-display {
+    overflow: auto hidden;
+  }
+}

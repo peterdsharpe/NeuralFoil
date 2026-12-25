@@ -36,6 +36,9 @@ training/training_data/shards/
 /website/_site/
 /website/.cache/
 /website/downloads/
+/website/figures/
+/website/live/live*.json
+/website/live/live.html
 /website/tutorials/
 .quarto/
 *.quarto_ipynb

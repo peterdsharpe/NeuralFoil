@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 676" font-family="Inter, system-ui, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" fill="#1f2933" text-anchor="middle">
+<title>How NeuralFoil computes a result</title>
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#5f6b76"/></marker></defs>
+<rect width="420" height="676" rx="12" fill="#f5f7fa"/>
+<g fill="#fff" stroke="#c3ccd5" stroke-width="1.5">
+<rect x="20" y="20" width="182" height="96" rx="8"/><rect x="218" y="20" width="182" height="96" rx="8"/>
+<rect x="60" y="158" width="300" height="62" rx="8"/><rect x="60" y="430" width="300" height="62" rx="8"/>
+<rect x="20" y="534" width="380" height="122" rx="8"/></g>
+<g font-weight="700"><text x="111" y="42">Your airfoil</text><text x="309" y="42">Your conditions</text></g>
+<path d="M36 80C38 58 80 52 110 57C140 61 170 72 186 81C150 84 100 88 66 90C45 91 36 88 36 80z" fill="#dbe8f7" stroke="#0f6bd0" stroke-width="2"/>
+<g fill="#5f6b76" font-size="14"><text x="111" y="107">fitted with 18 numbers</text><text x="309" y="66">angle, Mach number,</text><text x="309" y="86">Reynolds number,</text><text x="309" y="106">transition</text></g>
+<g fill="none" stroke="#5f6b76" stroke-width="2" marker-end="url(#a)">
+<path d="M111 116V156"/><path d="M309 116V156"/><path d="M140 220V262"/><path d="M280 220V262"/>
+<path d="M140 386V428"/><path d="M280 386V428"/><path d="M210 492V532"/></g>
+<text x="210" y="184" font-weight="700">26 numbers</text><text x="210" y="206" fill="#5f6b76" font-size="14">sines, cosines and logarithms</text>
+<g fill="#0f6bd0"><rect x="60" y="264" width="144" height="122" rx="8"/><rect x="216" y="264" width="144" height="122" rx="8"/></g>
+<g fill="#fff"><g font-weight="700"><text x="132" y="290">Network</text><text x="288" y="290">Same network</text></g>
+<g font-size="14"><text x="132" y="371">your case</text><text x="288" y="371">mirror image</text></g></g>
+<g fill="none" stroke="#fff" stroke-width="2">
+<path id="f" d="M82 328C84 312 110 306 132 312C152 317 172 324 182 330C156 332 124 336 104 337C88 338 82 334 82 328z"/>
+<path d="M238 326C240 342 266 348 288 342C308 337 328 330 338 324C312 322 280 318 260 317C244 316 238 320 238 326z"/></g>
+<text x="210" y="456" font-weight="700">Average: 198 numbers</text><text x="210" y="478" fill="#5f6b76" font-size="14">exactly symmetric</text>
+<text x="210" y="560" font-weight="700">Your result</text>
+<text x="210" y="586">CL, CD, CM</text><text x="210" y="610">transition, boundary layer</text>
+<text x="210" y="636" fill="#a05f00" font-weight="700">confidence, lowered far from the data</text>
+</svg>

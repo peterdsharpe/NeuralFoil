@@ -1,0 +1,118 @@
+---
+title: Upgrade from 0.3
+description: "What changed from NeuralFoil 0.3 to 0.4: new result keys, numbers instead of arrays, five network sizes, and how to find the lines of your code to change."
+---
+
+Most code for NeuralFoil 0.3 still runs with 0.4. The old names still work, and a warning tells you the new one. This page lists what to change, and the few things that break. If you already use an earlier 0.4, read only [Results that change](#results).
+
+```bash
+pip install --upgrade neuralfoil
+```
+
+You need Python 3.11 or newer. This command also upgrades AeroSandbox, since NeuralFoil 0.4 needs AeroSandbox 4.3 or newer.
+
+## Find what to change
+
+Run your program once with all warnings on:
+
+```bash
+python -W default my_program.py
+```
+
+Each old name shows a `DeprecationWarning` with the line of your code and the new name. For example:
+
+```{python}
+import warnings
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    aero["Top_Xtr"]
+print(caught[0].message)
+```
+
+Without `-W default`, Python shows these warnings only for the program that you start, not for the modules that it imports.
+
+## New names of the results
+
+| In 0.3 | Now |
+|:----|:-----|
+| `"Top_Xtr"` | `["transition"]["upper"]` |
+| `"Bot_Xtr"` | `["transition"]["lower"]` |
+| `"upper_bl_theta_0"`, `"upper_bl_theta_1"`, ... | `["boundary_layer"]["upper"]["theta"]` |
+| `"upper_bl_H_0"`, ... | `["boundary_layer"]["upper"]["H"]` |
+| `"upper_bl_ue/vinf_0"`, ... | `["boundary_layer"]["upper"]["ue_over_vinf"]` |
+
+For example, `aero["Top_Xtr"]` is now `aero["transition"]["upper"]`. The lower side has `"lower"` instead of `"upper"`. The 32 stations are now the last dimension of one array, instead of 32 keys.
+
+**Ask for the boundary layer.** It comes only with `include_boundary_layer=True`:
+
+```{python}
+aero = nf.get_aero_from_airfoil(
+    "naca4412", alpha=5, Re=1e6, include_boundary_layer=True
+)
+print(aero["boundary_layer"]["upper"]["H"].shape)
+```
+
+Without it, an old key such as `aero["upper_bl_H_0"]` still works, but NeuralFoil then computes the case a second time.
+
+**Only the new keys are listed.** A loop over `aero`, `dict(aero)`, `aero.copy()` and the `sol(aero)` of an AeroSandbox optimization contain only them. `"transition"` and `"boundary_layer"` are dictionaries, so `pd.DataFrame(aero)` no longer gives one row for each case. [Save a table as CSV](../get-started/tables-and-libraries.qmd#csv) shows what does.
+
+## One case gives numbers
+
+In 0.3, `alpha=5` gave arrays with one value. Now you get numbers:
+
+```{python}
+print(f"{aero['CL']:.3f}")
+```
+
+| Code for 0.3 | What happens now |
+|:--|:--|
+| `aero["CL"][0]` | Works, with a warning. Remove the `[0]`. |
+| `len(aero["CL"])`, a loop over it, `np.concatenate(...)` | Error |
+| `(aero["CL"] / aero["CD"])[0]` | Error. Remove the `[0]`. |
+| `torch.tensor(aero["CL"])` | Error. Use `float(aero["CL"])`. |
+
+If your code needs arrays, pass `alpha=[5]`. Then you get arrays with one value, as before.
+
+## Options need their names
+
+Everything after `Re` must have its name. With `airfoil = asb.Airfoil("naca4412")`:
+
+```python
+nf.get_aero_from_airfoil(airfoil, 5, 1e6, 9)         # 0.3
+nf.get_aero_from_airfoil(airfoil, 5, 1e6, n_crit=9)  # now
+```
+
+The old line stops with a `TypeError`.
+
+## Five sizes instead of eight
+
+The sizes are now `"xsmall"`, `"small"`, `"medium"`, `"large"` and `"xlarge"`. The other three names of 0.3 still work, with a warning, and select a new network that is faster and more accurate:
+
+| In 0.3 | Selects now |
+|:--|:--|
+| `"xxsmall"` | `"xsmall"` |
+| `"xxlarge"` | `"large"` |
+| `"xxxlarge"` | `"xlarge"` |
+
+**The same name is a different network.** `"large"` in 0.4 is not `"large"` in 0.3, so [the choice of the size](../guides/accuracy-and-speed.qmd) is worth a new look. The default is now `"large"`. In 0.3.3 it was `"xlarge"`.
+
+## Results that change {#results}
+
+**From 0.3**, all results change a little, because the networks are new. One change can be large: the moment of an airfoil in an unusual place. `CM` is about the point (0.25, 0) of your coordinates. If your airfoil does not go from (0, 0) to (1, 0), version 0.3 made a mistake when it moved the moment to this point: it ignored the angle of attack and the chord. `CM` changes for such airfoils, and is now right.
+
+**Since 0.4.1**, four things are new:
+
+- **The fit of the shape is more careful**, for names, files and coordinates. Between 0° and 10°, the drag changes by less than 1% in three of four cases. At larger angles it often changes by more, and for a few airfoils it changes a lot. So if you compare with drag values from 0.4.0 or 0.4.1, compute them again. Results from Kulfan parameters stay the same.
+- **0.4.3 repairs two mistakes of 0.4.2.** That version accepted outlines without a piece of one side, which now raise a `ValueError` again. And airfoils with about 20 points, crowded at the nose, got several times too much drag. If you used 0.4.2 with such coordinates, compute them again.
+- **The confidence falls faster above Mach 0.7.**
+- **JAX arrays and PyTorch tensors** give results of the same library, in a plain dictionary with the new keys only. Before, also in 0.3, you got NumPy arrays.
+
+## What is new
+
+- `mach=0.3` for the flow below the speed of sound, up to about Mach 0.7.
+- Airfoil names: `"naca4412"` instead of `asb.Airfoil("naca4412")`.
+- Tables, lists of airfoils, and derivatives from JAX and PyTorch, since 0.4.2: [Tables, many airfoils, and other libraries](../get-started/tables-and-libraries.qmd).

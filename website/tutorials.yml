@@ -1,0 +1,7 @@
+# The gallery of tutorials, in the order of the site. Each one is a notebook tutorials/<topic>.ipynb without stored
+# results. Its first cell says its title, question, minutes and what readers must know: see website/build.py.
+
+title: Tutorials
+description: Each one answers a question in 12 to 14 minutes. Read it here, open it in Colab, or download the notebook.
+
+tutorials: [airfoil-comparison, turbulator, trust, gradient-design]

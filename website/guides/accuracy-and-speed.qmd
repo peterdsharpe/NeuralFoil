@@ -1,0 +1,172 @@
+---
+title: "Accuracy, speed, and which size"
+description: "How close NeuralFoil comes to XFoil, how fast it is, and which of its five sizes to use for analysis, optimization, or millions of cases."
+open-graph: &card {image: ../assets/social-card.png}  # Social media do not show SVG files
+twitter-card: *card
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+**Use the default size, `"large"`.** On average, its drag differs by 1.1% from XFoil's for the same smoothed shape, and one case takes a few milliseconds or less. There are three reasons to change it:
+
+| You want to | Use |
+|---|---|
+| compute polars, check a design, simulate | `"large"`, the default |
+| let an optimizer change the airfoil | `"medium"` or `"large"`, not `"xlarge"` ([why?](#optimization)) |
+| compute many millions of cases, or run on a small computer | `"small"` or `"medium"` |
+| come as close to XFoil as possible | `"xlarge"` |
+
+You choose with one argument:
+
+```{python}
+import neuralfoil as nf
+
+for size in nf.MODEL_SIZES:
+    aero = nf.get_aero_from_airfoil(
+        "naca4412", alpha=5, Re=1e6, model_size=size
+    )
+    print(f"{size:>6}: CL = {aero['CL']:.3f}, CD = {aero['CD']:.5f}")
+```
+
+XFoil computes CL = 1.025 and CD = 0.00787 for this case.
+
+## How close is it to XFoil?
+
+NeuralFoil imitates [XFoil](https://web.mit.edu/drela/Public/web/xfoil/), the standard program for airfoils at low speeds. So "error" on this page means the difference from XFoil, not from a wind tunnel. These are the mean errors, without their signs:
+
+| Size | Drag | CL | CM |
+|:--|--:|--:|--:|
+| xsmall | 3.9% | 0.012 | 0.0024 |
+| small | 2.3% | 0.008 | 0.0015 |
+| medium | 1.6% | 0.005 | 0.0010 |
+| **large** | **1.1%** | **0.004** | **0.0007** |
+| xlarge | 0.9% | 0.003 | 0.0004 |
+
+The *transition*, the place where the thin layer of air at the surface becomes turbulent, is off by 0.4% of the chord on average with `"large"`, and by 2.8% with `"xsmall"`.
+
+**How this was measured.** The numbers come from NeuralFoil's [README](https://github.com/peterdsharpe/NeuralFoil#speed). The test took 358 airfoils from the UIUC database, at Reynolds numbers of 0.2, 1 and 5 million, and angles from −4° to 12°. XFoil found a solution for 8,487 cases, and these count. The conditions are ordinary ones: free transition with `n_crit=9`, and Mach 0.
+
+Three things to know before you quote these numbers:
+
+- **XFoil got the same smoothed shape that the networks see.** NeuralFoil first describes each airfoil by [18 numbers](how-it-works.qmd#shape), and this changes some airfoils a little. If XFoil gets the coordinates of the file as they are, the mean difference in drag is about 4%. That is the result of [another test, with 110 airfoils](../tutorials/trust.html).
+- **The test shapes are new, but not exotic.** They are not in the training data, but most training shapes are blends and variations of airfoils from the same database. For unusual shapes and conditions, expect larger errors: see [Limits](limits.qmd).
+- **The test helped to choose** between the last few candidates for each size.
+
+This is how it looks for an airfoil that was designed for an aircraft and is not in the training data. The dots are XFoil, for the smoothed shape. The lines are `"medium"` and `"xlarge"`, and the default lies between these two sizes.
+
+![Lift against drag for five Reynolds numbers, computed. NeuralFoil's lines follow XFoil's dots closely, except at a Reynolds number of 80,000, where small changes of the flow have large effects.](../figures/neuralfoil_point_comparison.svg){fig-alt="Lift against drag of the airfoil HALE_03 at five Reynolds numbers from 10,000 to 100 million. NeuralFoil's curves lie on XFoil's dots nearly everywhere. At a Reynolds number of 80,000 they differ visibly."}
+
+## What do these errors mean for a design?
+
+For most designs, very little. Take the case from above, and translate the mean errors of `"large"` into things that you can picture:
+
+```{python}
+aero = nf.get_aero_from_airfoil("naca4412", alpha=[5, 6], Re=1e6)
+CL, CD = aero["CL"][0], aero["CD"][0]
+lift_per_degree = aero["CL"][1] - aero["CL"][0]
+
+print(f"Drag:   {CD:.5f} ± {0.011 * CD:.5f}")
+print(f"Lift:   {CL:.3f} ± 0.004, like {0.004 / lift_per_degree:.2f}° of angle")
+print(f"Moment: ± 0.0007, moves the lift by {0.0007 / CL:.2%} of the chord")
+```
+
+You will hardly build a wing whose angle is right to a few hundredths of a degree. XFoil's own distance from reality is often larger than this, and so is the effect of a few insects on the leading edge.
+
+But the smoothing matters for some airfoils. Here is the E387, an airfoil for model gliders, at a Reynolds number of 200,000. We computed its drag with XFoil twice, for the coordinates as they are and for NeuralFoil's smoothed shape (version 6.99, `n_crit=9`, 279 panels):
+
+```{python}
+import numpy as np
+
+alpha = np.array([0, 2, 4, 6, 7, 8, 9, 10])
+xfoil = {
+    "as given": [0.00982, 0.01103, 0.01227, 0.01290,
+                 0.01367, 0.02066, 0.02639, 0.03286],
+    "smoothed": [0.00983, 0.01104, 0.01225, 0.01303,
+                 0.01353, 0.01892, 0.02611, 0.03274],
+}
+CD = nf.get_aero_from_airfoil("e387", alpha=alpha, Re=2e5)["CD"]
+for shape, CD_xfoil in xfoil.items():
+    error = CD / CD_xfoil - 1
+    worst = np.abs(error).argmax()
+    print(f"{shape}: largest error {error[worst]:.1%}, at {alpha[worst]}°")
+```
+
+For the smoothed shape, NeuralFoil follows XFoil closely at every angle. For the coordinates as given, it is far off at 8°, where the transition runs toward the leading edge and the drag rises by half within one degree. A tiny change of the shape moves this corner. So trust the shape of a polar more than a single point next to a corner. [When can I trust a NeuralFoil result?](../tutorials/trust.html) looks at such places in detail.
+
+## How fast is it?
+
+These times are from the README as well. They were measured on eight cores of one server processor, **without fitting the shape**. XFoil ran one case at a time, with its default of 160 panels.
+
+| Size | One case | 100,000 cases |
+|:--|--:|--:|
+| xsmall | 0.17 ms | 0.23 s |
+| small | 0.18 ms | 0.32 s |
+| medium | 0.22 ms | 0.64 s |
+| **large** | **0.37 ms** | **1.41 s** |
+| xlarge | 1.09 ms | 2.99 s |
+| XFoil | 33 ms | 55 min |
+
+For the default, this is about 90 times faster than XFoil for one case, and more than 2,000 times faster for a large batch. If you give a name or coordinates, the fit adds one or two milliseconds to each call, but only once for a whole array of angles.
+
+**Your computer will give other times.** One with few cores, or a busy one, can need more than ten times as long as the server in the table. This cell shows the best of several tries on the computer that built this page:
+
+```{python}
+from timeit import repeat
+
+import aerosandbox as asb
+
+def best_time(airfoil, alpha, tries):
+    def call():
+        nf.get_aero_from_airfoil(airfoil, alpha=alpha, Re=1e6)
+    return min(repeat(call, number=1, repeat=tries))
+
+fitted = asb.KulfanAirfoil("naca4412")
+many = np.linspace(-5, 15, 100_000)
+print(f"One case, by name:       {1e3 * best_time('naca4412', 5, 200):.2f} ms")
+print(f"One case, fitted before: {1e3 * best_time(fitted, 5, 200):.2f} ms")
+print(f"100,000 cases, one call: {best_time(fitted, many, 3):.2f} s")
+```
+
+Three things make your code faster, in this order:
+
+1. **One call with arrays, no loop.** The network works on all cases at once, and the shape is fitted only once. [Tables, many airfoils, and other libraries](../get-started/tables-and-libraries.qmd) shows how.
+2. **Leave the boundary layer out** unless you need it. `include_boundary_layer=True` makes the smaller sizes up to twice as slow.
+3. **Fit the shape before a loop**, if you cannot avoid the loop. A `KulfanAirfoil`, as above, is already in the form that the networks read. But AeroSandbox fits it in its own way, and this changes the results a little: the lift of the NACA 4412 above by almost 2%.
+
+A smaller size comes last. For single cases, the step from `"large"` to `"small"` at best halves the time.
+
+XFoil gets faster with fewer panels. The fair question is therefore: how fast is each at the same accuracy? In this figure, lower is faster, and further left is more accurate.
+
+![Time for one case against the mean error in drag. At equal error, NeuralFoil is 30 to 200 times faster than XFoil for single cases, and 500 to 4,000 times for large batches.](../figures/speed_vs_accuracy_tradeoff.svg){fig-alt="Time for one case against mean relative drag error. XFoil needs 15 to 80 milliseconds, NeuralFoil 0.2 to 1 millisecond in a loop, and about 0.01 to 0.06 milliseconds in a batch."}
+
+The reference is XFoil with its finest panels. The cases are NACA 4-digit airfoils at 5°, which are easier than the test above, so the errors are smaller than in the first table. The times leave out the fit here, too.
+
+## Why not the most accurate size for optimization? {#optimization}
+
+Because an optimizer looks for errors, and it is good at that. It moves to wherever the *predicted* drag is lowest. If the network predicts too little drag for some odd shape, this shape wins.
+
+The README reports 14 optimization tests in which XFoil checked the final designs. With `"medium"` and `"large"`, the drag was almost always within a few percent of the prediction. With `"xlarge"`, the optimizer ended in 5 of the 14 tests at a design whose drag in XFoil was more than 10% higher than predicted. A larger network follows XFoil more closely, but it can also have more small wrinkles between the shapes that it has seen, and an optimizer finds them.
+
+So, for optimization:
+
+- Start with `"medium"` or `"large"`.
+- Demand a high `analysis_confidence`, for example above 0.9. This helps, but it is no guarantee.
+- Optimize for several lift coefficients at once, so that the design does not depend on one point.
+- Check the result with XFoil, or at least with a second size. If two sizes disagree about your optimum, do not build it.
+
+[Let gradients shape an airfoil](../tutorials/gradient-design.html) shows a first optimization, and AeroSandbox has [one with constraints](https://github.com/peterdsharpe/AeroSandbox/blob/master/tutorial/06%20-%20Aerodynamics/02%20-%20AeroSandbox%202D%20Aerodynamics%20Tools/02%20-%20NeuralFoil%20Optimization.ipynb).

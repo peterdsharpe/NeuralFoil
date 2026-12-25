@@ -28,6 +28,8 @@ pip install neuralfoil
 
 (The above figure is an excerpt from the [author's PhD thesis](#citing-neuralfoil). Control surfaces and the critical Mach number come from [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil.)
 
+**[For documentation, tutorials, and a live demo in your browser, see here](https://peterdsharpe.github.io/NeuralFoil/)**
+
 **[For example usage of NeuralFoil, see here](https://github.com/peterdsharpe/AeroSandbox/tree/master/tutorial/06%20-%20Aerodynamics/02%20-%20AeroSandbox%202D%20Aerodynamics%20Tools)**
 
 **[For more technical details, validation cases, and case studies, see the pre-print of the NeuralFoil paper](https://github.com/peterdsharpe/NeuralFoil/blob/HEAD/paper/out/main.pdf).** ([Citation info here](#citing-neuralfoil)). The paper describes NeuralFoil 0.3; the neural networks and their training data have changed since.

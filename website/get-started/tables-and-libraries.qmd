@@ -1,0 +1,274 @@
+---
+title: Tables, many airfoils, and other libraries
+description: "Compute whole tables of airfoil data in one NeuralFoil call, save them as CSV, and use NeuralFoil with JAX, PyTorch, CasADi and AeroSandbox."
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+Put all your cases into one call. It is much faster than a loop, and shorter:
+
+```{python}
+import neuralfoil as nf
+import numpy as np
+
+alpha = np.linspace(-5, 15, 21)
+Re = np.array([1e5, 3e5, 1e6])
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha[:, None], Re=Re)
+
+print(aero["CL"].shape)
+```
+
+The result is a table with 21 rows, one for each angle, and 3 columns, one for each Reynolds number.
+
+## How inputs combine
+
+NeuralFoil follows the [broadcasting rules of NumPy](https://numpy.org/doc/stable/user/basics.broadcasting.html). Two cases cover most needs.
+
+**Pairs.** Arrays of the same length belong together, value by value. Five angles with five Reynolds numbers are five cases:
+
+```{python}
+pairs = nf.get_aero_from_airfoil(
+    "naca4412", alpha=[0, 2, 4, 6, 8], Re=[1e6, 9e5, 8e5, 7e5, 6e5]
+)
+print(pairs["CL"].shape)
+```
+
+**A table.** `alpha[:, None]` turns 21 angles into a column with the shape `(21, 1)`. Together with a row of 3 Reynolds numbers, this gives every combination. For a third dimension, add one more axis to the others:
+
+```{python}
+n_crit = np.array([4, 9])
+cube = nf.get_aero_from_airfoil(
+    "naca4412", alpha=alpha[:, None, None], Re=Re[:, None], n_crit=n_crit
+)
+print(cube["CD"].shape)  # angles, Reynolds numbers, n_crit
+```
+
+Without `[:, None]`, 21 angles and 3 Reynolds numbers don't fit together, and you get `ValueError: shape mismatch`.
+
+Profiles of the boundary layer have one more dimension at the end, for their 32 stations: here, `(21, 3, 32)`.
+
+## Many airfoils
+
+A list of airfoils counts as one more array. Here, each airfoil gets the same 21 angles:
+
+```{python}
+names = ["naca4412", "clarky", "e387"]
+aero = nf.get_aero_from_airfoil(names, alpha=alpha[:, None], Re=3e5)
+print(aero["CL"].shape)  # angles, airfoils
+
+best = (aero["CL"] / aero["CD"]).max(axis=0)
+for name, ratio in zip(names, best):
+    print(f"{name}: lift is up to {ratio:.0f} times the drag")
+```
+
+With `alpha=[5, 4, 3]` instead, each airfoil has its own angle, and the result has the shape `(3,)`. [Which airfoil should my glider have?](../tutorials/airfoil-comparison.html) does this with the whole UIUC database.
+
+**Your own shapes** go into `get_aero_from_coordinates()` as an array with the shape `(n_airfoils, n_points, 2)`. For example, one airfoil in three thicknesses:
+
+```{python}
+import aerosandbox as asb
+
+symmetric = asb.Airfoil("naca0012").coordinates
+shapes = np.stack([symmetric * [1, scale] for scale in (0.5, 1, 1.5)])
+print(shapes.shape)
+
+aero = nf.get_aero_from_coordinates(shapes, alpha=4, Re=1e6)
+for thickness, CD in zip([6, 12, 18], aero["CD"]):
+    print(f"{thickness:2}% thick: CD = {CD:.4f}")
+```
+
+The thinnest one has the most drag at this angle: the air has to turn sharply around its thin nose, and becomes turbulent early.
+
+If your airfoils have different numbers of points, give a list of arrays instead: `[points_a, points_b]`.
+
+## Save a table as CSV {#csv}
+
+For a spreadsheet, you want one line for each case, with its inputs. `np.meshgrid` repeats the inputs to the shape of the results, and `ravel()` puts a table into one long column:
+
+```{python}
+import pandas as pd
+
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha[:, None], Re=Re)
+alpha_table, Re_table = np.meshgrid(alpha, Re, indexing="ij")
+
+columns = {"alpha": alpha_table, "Re": Re_table}
+columns |= {key: aero[key] for key in ["CL", "CD", "CM", "analysis_confidence"]}
+columns["transition_upper"] = aero["transition"]["upper"]
+
+table = pd.DataFrame({name: values.ravel() for name, values in columns.items()})
+table.to_csv("naca4412.csv", index=False)
+print(len(table), "cases")
+print(table[["alpha", "Re", "CL", "CD"]].head(3))
+```
+
+```{python}
+#| include: false
+import pathlib
+pathlib.Path("naca4412.csv").unlink()
+```
+
+Pandas is already there, because AeroSandbox needs it. `pd.DataFrame(aero)` on the whole result does not give this table, because `"transition"` is itself a dictionary.
+
+## How much time one call saves
+
+Here are 1,000 angles, first in a loop, then in one call:
+
+```{python}
+from time import perf_counter
+
+angles = np.linspace(-5, 10, 1000)
+nf.get_aero_from_airfoil("naca4412", alpha=0, Re=1e6)  # reads the files once
+
+start = perf_counter()
+for angle in angles:
+    nf.get_aero_from_airfoil("naca4412", alpha=angle, Re=1e6)
+loop = perf_counter() - start
+
+start = perf_counter()
+nf.get_aero_from_airfoil("naca4412", alpha=angles, Re=1e6)
+one_call = perf_counter() - start
+
+print(f"Loop: {loop:.2f} s. One call: {one_call:.3f} s.")
+print(f"One call is {loop / one_call:.0f} times faster.")
+```
+
+These times are from the computer that built this page, and yours will differ. For millions of cases, split them into calls of about 100,000, so that they fit into memory. [Accuracy, speed, and which size](../guides/accuracy-and-speed.qmd) compares the five sizes.
+
+## Other array libraries
+
+NeuralFoil computes in the library of the arrays that it gets. Give it a JAX array or a PyTorch tensor, and you get the same kind back, on the same device, and with derivatives:
+
+| Library | What you get | Precision |
+|:--|:--|:--|
+| NumPy, numbers, lists | the plain results | always double (`float64`) |
+| [JAX](#jax) | derivatives, `vmap`, `jit` | JAX's default, single (`float32`) |
+| [PyTorch](#pytorch) | derivatives, `torch.compile`, GPU | that of your tensor, at least single |
+| [CasADi](#casadi-and-aerosandbox) | symbols, for optimization | double |
+
+Single precision is enough for the results: its rounding errors are far smaller than NeuralFoil's own error. NumPy arrays in `float32` also work, but are not faster, since NeuralFoil converts them. If you mix NumPy arrays with those of another library, the other library wins.
+
+These libraries don't come with NeuralFoil. Install the one that you need, for example with `pip install jax`. CasADi is already there.
+
+## JAX
+
+`jax.grad` gives the derivative of a function. Here, it says how the drag changes with the angle, per degree:
+
+```{python}
+import jax
+import jax.numpy as jnp
+
+def drag(alpha):
+    return nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CD"]
+
+print(f"At 5°: {jax.grad(drag)(5.0):.5f} per degree")
+```
+
+Write `5.0`, not `5`: JAX has no derivatives for integers.
+
+`jax.vmap` does this for many angles at once, and `jax.jit` compiles the function, which pays off if you call it often:
+
+```{python}
+slopes = jax.jit(jax.vmap(jax.grad(drag)))
+print(slopes(jnp.array([0.0, 5.0, 10.0])).round(5))
+```
+
+At 0° the drag falls with the angle, and at 10° it rises quickly.
+
+This works for all numeric inputs, and for each point of the airfoil: `jax.grad` of a function of `coordinates` tells you how the drag changes if you move the surface. [Let gradients shape an airfoil](../tutorials/gradient-design.html) uses that to design one.
+
+For double precision, call `jax.config.update("jax_enable_x64", True)` before anything else.
+
+## PyTorch
+
+Tensors work in the same way, and `backward()` finds the derivatives:
+
+```{python}
+import torch
+
+alpha = torch.tensor([0.0, 5.0, 10.0], requires_grad=True)
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)
+aero["CD"].sum().backward()
+
+print(alpha.grad)
+```
+
+The results are tensors on the device of your inputs. So this runs on the GPU if there is one:
+
+```{python}
+device = "cuda" if torch.cuda.is_available() else "cpu"
+alpha = torch.linspace(-5, 15, 1000, device=device)
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)
+
+print(aero["CL"].shape, aero["CL"].dtype)
+```
+
+You can also compile a function. The first call then takes much longer, often many seconds, and the later ones are fast:
+
+```{python}
+#| warning: false
+@torch.compile
+def lift(alpha):
+    return nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CL"]
+
+print(lift(torch.tensor([0.0, 5.0])))
+```
+
+On a CPU, `torch.compile` needs a C++ compiler on your computer.
+
+## CasADi and AeroSandbox
+
+CasADi builds a formula from symbols, and can differentiate it. An optimizer needs exactly that. The easiest way to use it is `Opti` from AeroSandbox, which is already installed. Which angle gives the most lift for its drag?
+
+```{python}
+import aerosandbox as asb
+
+opti = asb.Opti()
+alpha = opti.variable(init_guess=2, lower_bound=-5, upper_bound=12)
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)
+opti.maximize(aero["CL"] / aero["CD"])
+solution = opti.solve(verbose=False)
+
+print(f"Best angle: {solution(alpha):.2f}°")
+print(f"Lift / drag: {solution(aero['CL'] / aero['CD']):.0f}")
+```
+
+The [documentation of AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/) explains `Opti`, with constraints and whole airplanes. If you want CasADi without it, pass its symbols yourself:
+
+```{python}
+import casadi as ca
+
+alpha = ca.MX.sym("alpha")
+CD = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CD"]
+slope = ca.Function("slope", [alpha], [ca.jacobian(CD, alpha)])
+
+print(f"At 5°: {float(slope(5)):.5f} per degree")
+```
+
+This is the same number as JAX found.
+
+For flaps, angles far beyond stall, and flow near or above the speed of sound, AeroSandbox has its own method around NeuralFoil: `asb.Airfoil("naca4412").get_aero_from_neuralfoil(...)`. [Limits](../guides/limits.qmd) shows it.
+
+## What does not work
+
+- **NumPy finds no derivatives by itself.** Use one of the other three libraries, or the complex-step method: with a tiny imaginary part, `alpha=5 + 1e-20j`, the slope of the drag is `aero["CD"].imag / 1e-20`. It works for all inputs except coordinates.
+- **CasADi has no tables.** An input is one value or one column of cases. The points of an airfoil can't be symbols either: use [Kulfan parameters](../get-started/inputs-and-outputs.qmd#kulfan-parameters) for the shape.
+- **Options are fixed in a compiled function.** The airfoil's name, `model_size` and `include_boundary_layer` can't be its inputs: write them inside it, as above.
+- **A new shape compiles again.** If you change the number of cases in each call, `jax.jit` and often `torch.compile` start over.
+- **JAX and PyTorch don't check the points of an airfoil.** With NumPy, an outline without a piece of one side raises an error. The others give a wrong result, sometimes with a high confidence. [Draw your points](../get-started/first-result.qmd#own-airfoil) first.
+- **PyTorch tensors with derivatives** need `.detach()` before Matplotlib or NumPy can use them.
+- **The keys of version 0.3** exist only in results from NumPy and CasADi: see [Upgrade from 0.3](../guides/upgrade.qmd).

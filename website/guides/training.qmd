@@ -1,0 +1,111 @@
+---
+title: "Train your own"
+description: "What it takes to train NeuralFoil's networks yourself: the steps, the computing time, what the public scripts cannot reproduce, and when it is worth it."
+---
+
+**You probably do not need this page.** The networks in the package are ready to use, and it is hard to beat them. This page is for you if your airfoils or conditions lie outside of [what they have learned](limits.qmd#training-range), or if you do research on such networks.
+
+The scripts are public. They run XFoil on random airfoils, train a network on the results, and put it into the package. But they do not reproduce the networks that you get with `pip install neuralfoil`: those went through more stages of training, which are not in the repository. **A network from these scripts alone is less accurate.**
+
+## Is it worth it?
+
+| You want | Better |
+|---|---|
+| results for a flap, or for all angles | [AeroSandbox](limits.qmd#angles) |
+| less error against XFoil in ordinary cases | `model_size="xlarge"` |
+| a faster network | `model_size="small"`, and [calls with arrays](accuracy-and-speed.qmd) |
+| results for one special airfoil family | XFoil itself, if some thousand cases are enough |
+| shapes or conditions that NeuralFoil has not seen, by the million | **train your own** |
+| results closer to a wind tunnel or to a flow solver | **train your own**, on that data |
+| to test an idea about networks | **train your own**, and compare with a baseline from the same scripts |
+
+The second to last row is the most interesting one, and the most work: the scripts for training read any table of cases in the right format, but the public generator writes only results from XFoil.
+
+## What you need
+
+- **A computer with Linux** to build XFoil. On Debian or Ubuntu, install `gcc`, `gfortran`, `make`, `curl`, `patch` and `libx11-6`.
+- **Many processor cores for the data.** XFoil works on each case alone, so this step uses all the cores that you have.
+- **A graphics card for the training.** The script also runs without one, but then only small tests make sense.
+- **Disk space** for the data, and enough memory on the graphics card: the script loads the whole data set onto it.
+
+How much of each? Here are rough estimates for 10 million angles of attack, a little more than the 7.9 million in [the paper about version 0.3](https://arxiv.org/abs/2503.16323):
+
+- **XFoil: 5,000 core-hours**, or 3 days on 64 cores. In a small test with 553 angles on a busy computer, each angle took 1.7 seconds of one core.
+- **Disk: 30 GB.** In the same test, each angle took 3 kB.
+- **Memory on the graphics card: 9 GB** for the data, since each angle has 224 numbers of 4 bytes.
+- **Training: 5 hours**, *if* your graphics card gets through 1 million cases per second. The default is 1 million steps with 16,384 cases each. The script prints its speed, so you know after a minute.
+
+The time for XFoil surprises most people, because an ordinary case takes a small fraction of a second. But the random airfoils are often strange, and XFoil searches for a long time before it gives up. About half of the angles have no solution. They are not wasted: they teach the network its [confidence](how-it-works.qmd#confidence).
+
+Begin with a small test of the whole path, and measure your own speed.
+
+## The steps
+
+The complete commands, kept up to date, are in [`training/README.md`](https://github.com/peterdsharpe/NeuralFoil/blob/main/training/README.md). This is what happens in each step.
+
+### 1. Get the repository and build XFoil
+
+```bash
+git clone https://github.com/peterdsharpe/NeuralFoil.git
+cd NeuralFoil
+uv sync
+training/tools/build_xfoil.sh ~/xfoil
+export PATH=~/xfoil:$PATH
+```
+
+[`uv`](https://docs.astral.sh/uv/) installs the Python packages. The script downloads XFoil's source code and builds it. Use this version, even if you have another one: the layout of XFoil's output files differs between builds, and the next step has to read them.
+
+### 2. Generate the data
+
+```bash
+uv run python -m training.training_data.generate --output-dir data
+uv run python -m training.training_data.generate_cylinder_data --output-dir data
+uv run python -m training.training_data.health_check --directory data
+```
+
+The first command invents airfoils and flows, and runs XFoil on them, until you stop it with Ctrl+C. Several computers can write into the same folder. If you set a `--seed`, use another one on each computer, or they all compute the same cases.
+
+The second command adds cylinders. Their drag comes from a formula fitted to measurements. The third one prints a report: how many cases have a solution, and which angles, Reynolds numbers and shapes they cover. **Look at this report before you train.** A network cannot learn what is not in there.
+
+To change *what* is generated, edit [`sampling.py`](https://github.com/peterdsharpe/NeuralFoil/blob/main/training/training_data/sampling.py). It holds the recipes for the shapes and the ranges of the conditions, and is quite readable.
+
+### 3. Train
+
+```bash
+uv run python -m training.train --data-dir data --run-dir runs/large \
+    --n-residual-blocks 5 --width 168
+```
+
+The blocks and the width set the size of the network; these are the values of `"large"`. [How it works](how-it-works.qmd#network) lists the others. The script keeps 5% of the cases aside to test the network while it learns. After an interruption, the same command with `--resume` continues.
+
+For a test of the whole path, use few steps and a small network. This runs on an ordinary processor within minutes, and gives a network that is good for nothing, but complete:
+
+```bash
+uv run python -m training.train --data-dir data --run-dir runs/test \
+    --n-residual-blocks 2 --width 56 --steps 300 --global-batch-size 256 \
+    --compile-mode off
+```
+
+### 4. Put it into the package
+
+```bash
+cp runs/large/checkpoint.pth nn-large.pth
+uv run python -m training.export --install \
+    --theta-denominator-floor 0.03 nn-large.pth
+```
+
+The name of the file decides which network is replaced, here `"large"` in your copy of the repository. Then `model_size="large"` is your network, with the same functions and the same results dictionary. The last option keeps the boundary layer's thickness finite where the air stands still; the README has its values for the other sizes.
+
+## Check it like a skeptic
+
+- **Test on airfoils that it cannot know.** The 5% that the script sets aside come from the same random recipe as the training data. They tell you little about real airfoils. Remove a set of real airfoils from the database before you generate data, and compare with XFoil on those.
+- **Compare with the package.** Run the same cases through NeuralFoil from PyPI. If your network is worse there, use it only where you needed it.
+- **Look at the curves, not only at the mean error.** Plot some polars and their slopes.
+- **Give it another name when you publish**, so that nobody takes it for the `"large"` of the package.
+
+## What is missing in public
+
+- **The last training stages.** The networks in the package were tuned further after the first training. The [README](https://github.com/peterdsharpe/NeuralFoil/blob/main/training/README.md) says that these stages are not in the repository.
+- **The training data.** It is many gigabytes large and not yet on the internet. If you need it, [ask on GitHub](https://github.com/peterdsharpe/NeuralFoil/issues).
+
+You can still continue from the networks in the package: their weights are the `nn-*.npz` files in [`neuralfoil/models`](https://github.com/peterdsharpe/NeuralFoil/tree/main/neuralfoil/models), under the MIT license like everything else. A script that loads them for more training is not included, so you would write that part.

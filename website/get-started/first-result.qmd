@@ -1,0 +1,182 @@
+---
+title: First result in five minutes
+description: "Install NeuralFoil for Python, compute the lift and drag of an airfoil, draw its polar, and analyze your own airfoil from a .dat file or coordinates."
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+An airfoil is the cross-section of a wing. You give NeuralFoil its shape and the flow, and get its lift and drag:
+
+```{python}
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
+
+print(f"Lift coefficient CL: {aero['CL']:.3f}")
+print(f"Drag coefficient CD: {aero['CD']:.5f}")
+```
+
+This wing section makes about `{python} f"{aero['CL'] / aero['CD']:.0f}"` times as much lift as drag. Now do the same on your computer.
+
+## Install
+
+You need Python 3.11 or newer. Make a folder for your work and open a terminal in it. The first two lines make an environment, so that these packages stay apart from others on your computer:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install neuralfoil
+```
+
+NeuralFoil needs no compiler and no graphics card. It brings along NumPy, Matplotlib, pandas and [AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/), which knows more than 2,000 airfoils by name.
+
+**Where to type the code:** put the block from the top of this page into a file `first.py` in this folder, and type `python first.py`. The blocks continue each other, so add each new one at the end of the file. In a new terminal, activate the environment again first.
+
+You prefer a notebook, such as Google Colab? Put `%pip install neuralfoil` into the first cell, and each block into a new one. You use [uv](https://docs.astral.sh/uv/)? Then it is `uv init`, `uv add neuralfoil` and `uv run first.py`.
+
+## One airfoil, one angle
+
+The three inputs of the example above are all that you must give:
+
+- **The airfoil**: `"naca4412"` is a classic from the 1930s. Any NACA airfoil with four digits works, and so do the names in the [UIUC airfoil database](https://m-selig.ae.illinois.edu/ads/coord_database.html), such as `"clarky"` or `"e387"`.
+- **`alpha`**, the angle of attack: how far the nose points up into the oncoming air, in degrees.
+- **`Re`**, the Reynolds number: speed × chord / kinematic viscosity. The chord is the length of the airfoil from the nose to the trailing edge, its rear end. One million is a chord of 1 m at about 15 m/s in air: a slow glider with a pilot. A model glider is nearer to 100,000, and its best ratio of lift to drag is much lower.
+
+Here is the rest of the result:
+
+```{python}
+print(f"Moment coefficient CM:  {aero['CM']:.3f}")
+print(f"Transition, upper side: {aero['transition']['upper']:.2f}")
+print(f"Transition, lower side: {aero['transition']['lower']:.2f}")
+print(f"Confidence:             {aero['analysis_confidence']:.2f}")
+```
+
+What the numbers mean:
+
+- **CL** and **CD** are lift and drag without units, so that they hold for a wing section of any size.
+- **CM** is the moment around the point at a quarter of the chord. It is negative here: the air turns the nose down.
+- **Transition** is where the flow close to the surface changes from smooth (laminar) to turbulent, as a fraction of the chord. On the upper side, this happens at about 40% of the chord. On the lower side, the value 1 means that the flow stays laminar up to the trailing edge.
+- **Confidence** goes from 0 to 1. Close to 1, expect a result close to that of XFoil, the program that NeuralFoil learned from. Close to 0, do not use the result. It says nothing about how close XFoil is to reality: see [Limits](../guides/limits.qmd).
+
+To get a force, multiply by the dynamic pressure and the chord. For our slow glider, per meter of wingspan:
+
+```{python}
+air_density, speed, chord = 1.225, 15, 1.0  # kg/m³, m/s, m
+dynamic_pressure = 0.5 * air_density * speed**2  # Pa
+
+print(f"Lift: {aero['CL'] * dynamic_pressure * chord:.0f} N per meter of span")
+print(f"Drag: {aero['CD'] * dynamic_pressure * chord:.1f} N per meter of span")
+```
+
+A real wing has more drag than this, because air flows around its tips. NeuralFoil computes the section only.
+
+## Many angles: a polar
+
+Give an array of angles, and each result is an array of the same length. This is one call, without a loop. A plot of lift against drag, with one point for each angle, is called a polar:
+
+```{python}
+#| fig-alt: "Polar of the NACA 4412 at a Reynolds number of one million: lift coefficient against drag coefficient, with the best ratio of lift to drag marked near 5 degrees."
+import matplotlib.pyplot as plt
+import numpy as np
+
+alpha = np.linspace(-5, 15, 81)
+aero = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)
+best = np.argmax(aero["CL"] / aero["CD"])
+
+fig, ax = plt.subplots()
+ax.plot(aero["CD"], aero["CL"])
+x, y = aero["CD"][best], aero["CL"][best]
+ax.plot(x, y, "o", color="C1", markersize=10)
+label = f"{alpha[best]:.0f}° has the most\nlift for its drag"
+ax.text(x + 0.002, y - 0.25, label)
+ax.set(title="Drag rises steeply near the highest lift", xlim=(0, None),
+       xlabel="Drag coefficient CD", ylabel="Lift coefficient CL")
+plt.show()
+```
+
+In a file, `plt.show()` opens a window, and the program goes on when you close it.
+
+Follow the curve from the bottom to the top: the angle grows from −5° to 15°. For a long time, more angle gives more lift at almost the same drag. Then the curve bends to the right. The flow separates: near the trailing edge, the air no longer follows the upper side. More angle then makes this worse, until the lift falls, which is called stall. NeuralFoil, like XFoil, usually predicts it too late, so keep some distance.
+
+## Your own airfoil {#own-airfoil}
+
+An airfoil can also come as a table of points on its outline, x and y. **Start at the trailing edge, go over the upper side to the nose, and come back along the lower side.** This is the Selig format. You may also go around the other way, but never jump.
+
+```{python}
+coordinates = np.array([
+    [1.00, 0.001], [0.96, 0.010], [0.85, 0.034], [0.70, 0.061],
+    [0.50, 0.086], [0.30, 0.091], [0.15, 0.076], [0.04, 0.039],
+    [0.00, 0.000],  # the nose
+    [0.04, -0.025], [0.15, -0.030], [0.30, -0.026], [0.50, -0.019],
+    [0.70, -0.012], [0.85, -0.006], [0.96, -0.002], [1.00, -0.001],
+])
+aero = nf.get_aero_from_coordinates(coordinates, alpha=5, Re=1e6)
+
+print(f"CL = {aero['CL']:.2f}, CD = {aero['CD']:.4f}")
+```
+
+```{python}
+#| echo: false
+#| fig-alt: "The 17 points of the example, numbered: point 1 at the trailing edge, then over the upper side to point 9 at the nose, and back along the lower side to point 17."
+fig, ax = plt.subplots(figsize=(6, 2.5))
+ax.plot(*coordinates[:9].T, "o-")
+ax.plot(*coordinates[8:].T, "o-", color=ORANGE)
+ax.plot(0, 0, "o", color=INK)
+ax.text(0.5, 0.106, "first: points 1 to 9", color=BLUE, ha="center")
+ax.text(0.5, -0.032, "then: points 9 to 17", color=ORANGE, ha="center", va="top")
+ax.text(-0.02, 0, "9", ha="right", va="center")
+ax.text(1.02, 0.004, "1", color=BLUE, va="bottom")
+ax.text(1.02, -0.004, "17", color=ORANGE, va="top")
+ax.set(title="Over the top to the nose, and back below", aspect="equal",
+       xlim=(-0.07, 1.09), ylim=(-0.085, 0.145))
+ax.axis("off");
+```
+
+These 17 points are a rough copy of the Clark Y. Better are a few dozen points, closer together at the nose and toward the trailing edge, as here. In a wide gap, the shape between the points is a guess, and the drag can be off by 10% or more.
+
+If your points are in a `.dat` file, NeuralFoil reads it. We write one here, so that you see the format: a name in the first line, then x and y in each line.
+
+```{python}
+np.savetxt("my_airfoil.dat", coordinates, fmt="%.4f",
+           header="My airfoil", comments="")
+
+aero = nf.get_aero_from_dat_file("my_airfoil.dat", alpha=5, Re=1e6)
+print(f"CL = {aero['CL']:.2f}, CD = {aero['CD']:.4f}")
+```
+
+```{python}
+#| include: false
+import pathlib
+pathlib.Path("my_airfoil.dat").unlink()
+```
+
+You find such files in the [UIUC database](https://m-selig.ae.illinois.edu/ads/coord_database.html) and on [Airfoil Tools](http://airfoiltools.com/), and programs such as XFLR5 write them. Some files, for example the one of the Clark Y at UIUC, list both sides from the nose to the trailing edge instead (the Lednicer format). `get_aero_from_dat_file()` recognizes them.
+
+::: {.callout-warning}
+## Draw your points before you trust the result
+`plt.plot(*coordinates.T)` must go around the whole airfoil in one line, without a jump. A wrong order, or a missing piece on one side, gives an error or a confidence near 0. But if both sides end too early, or a number in the middle is wrong, you get only a wrong result.
+:::
+
+If the chord of your airfoil is not 1, for example in a drawing in millimeters, divide all coordinates by the chord first. [Inputs and outputs](../get-started/inputs-and-outputs.qmd#reynolds-number) says why.
+
+## Where to go next
+
+- [Which airfoil should my glider have?](../tutorials/airfoil-comparison.html) compares many airfoils in one call.
+- [When can I trust a NeuralFoil result?](../tutorials/trust.html) compares it with XFoil and a wind tunnel.
+- [Inputs and outputs](../get-started/inputs-and-outputs.qmd) has every option, unit and sign.
+- [Tables, many airfoils, and other libraries](../get-started/tables-and-libraries.qmd) is for whoever has many cases, or needs derivatives.

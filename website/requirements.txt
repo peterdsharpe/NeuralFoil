@@ -1,0 +1,10 @@
+# What `python website/build.py` needs. The pages run with this NeuralFoil from PyPI, not with the one in this repository.
+neuralfoil
+great-docs==0.18.*
+ipykernel
+nbclient
+matplotlib
+pandas
+scipy
+jax
+torch

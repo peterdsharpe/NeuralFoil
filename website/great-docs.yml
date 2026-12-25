@@ -1,0 +1,82 @@
+# Settings of the documentation site. `python website/build.py` builds it: see there.
+# All options: https://posit-dev.github.io/great-docs/user-guide/configuration.html
+
+module: neuralfoil
+display_name: NeuralFoil
+repo: https://github.com/peterdsharpe/NeuralFoil
+site_url: https://peterdsharpe.github.io/NeuralFoil/
+source: {branch: main}
+
+# Look
+logo: {light: assets/logo.png, show_title: true}
+favicon: assets/favicon.png
+accent_color: {light: "#0f6bd0", dark: "#6ab0ff"}  # The blue of the logo
+navbar_color: {light: "#ffffff", dark: "#12191d"}
+social_cards:
+  # The full address: Great Docs writes a wrong one for a file here
+  image: https://peterdsharpe.github.io/NeuralFoil/assets/social-card.png
+  twitter_card: summary_large_image
+wide_layout: {default: wide, content_scale: 1.15, sidebar_scale: 1.1, min_viewport: 1280}
+hero: false  # The front page has its own
+show_homepage_metadata: false
+show_release_badge: false
+package_info_page: false
+keyboard_nav: false
+attribution: false
+skill: {enabled: false}
+quarto:
+  format:
+    html:
+      theme: [flatly, style.scss, front.scss]
+      toc-title: On this page
+      lightbox: false  # That of Great Docs drops the captions and the descriptions of pictures
+      shift-heading-level-by: 0  # Else sections become titles, and the search has no entries for them
+      fig-width: 6
+      fig-height: 3.6
+      fig-dpi: 200
+  website:
+    page-footer:
+      left: "NeuralFoil by [Peter Sharpe](https://peterdsharpe.github.io), MIT license"
+      center: "&nbsp;"
+      right: "[Questions and bugs](https://github.com/peterdsharpe/NeuralFoil/issues) · [PyPI](https://pypi.org/project/NeuralFoil/) · [AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/)"
+
+# Pages
+site_root:
+  files: [figures/*.svg, tutorials/*.png, downloads/*.ipynb, live/live.js, live/neuralfoil.js, live/live.json]
+  build_files: [live/live.html]
+sections:
+  - title: Get started
+    dir: get-started  # The link in the header opens the first file by alphabet
+    sidebar_groups:
+      - {section: Get started, contents: [first-result.qmd, inputs-and-outputs.qmd, tables-and-libraries.qmd]}
+  - title: Tutorials
+    dir: tutorials
+    sidebar_groups:  # The order of tutorials.yml
+      - {section: Tutorials, contents: [index.qmd, airfoil-comparison.ipynb, turbulator.ipynb, trust.ipynb, gradient-design.ipynb]}
+  - title: Guides
+    dir: guides
+    index: true
+    sidebar_groups:
+      - {section: Use it well, contents: [accuracy-and-speed.qmd, limits.qmd]}
+      - {section: Under the hood, contents: [how-it-works.qmd, training.qmd]}
+      - {section: Help, contents: [questions.qmd, upgrade.qmd]}
+navbar_order: [Get started, Tutorials, Guides, API reference]
+
+# API reference
+parser: google
+dynamic: true
+interlinks:
+  aliases: [nf]
+  sources:
+    numpy: {url: "https://numpy.org/doc/stable/", aliases: [np]}
+members_on_same_page: true
+reference:
+  title: API reference
+  desc: The functions and constants of `import neuralfoil as nf`. Angles are in degrees.
+  sections:
+    - title: Aerodynamics of airfoils
+      desc: One function for each way to describe an airfoil. They take the same conditions, and give the same results.
+      contents: [get_aero_from_airfoil, get_aero_from_coordinates, get_aero_from_dat_file, get_aero_from_kulfan_parameters]
+    - title: Constants
+      desc: The sizes of the networks, and the stations of the boundary layer.
+      contents: [MODEL_SIZES, bl_x_points]

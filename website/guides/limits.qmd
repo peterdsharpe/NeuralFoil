@@ -1,0 +1,342 @@
+---
+title: "Limits: where it goes wrong, and how you notice"
+description: "The conditions where NeuralFoil's results can be wrong, what its confidence tells you and what it misses, and what to do instead."
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+NeuralFoil always gives an answer, also to questions that make no sense. An airfoil that stands across the wind, for example, should have a lot of drag:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code of this figure"
+#| fig-alt: "Drag coefficient of a NACA 0012 airfoil from -90 to 90 degrees. NeuralFoil's points are blue, thus confident, between about -20 and 25 degrees. Outside they are orange. Wind-tunnel measurements rise to 2 at 84 degrees, where NeuralFoil's drag falls below 0.2."
+import matplotlib.pyplot as plt
+import neuralfoil as nf
+import numpy as np
+from matplotlib.colors import LinearSegmentedColormap
+
+# Wind tunnel: NACA Technical Note 3361, read off its figure
+alpha_tunnel = np.array([13.9, 19.9, 25.8, 31.9, 37.8, 45.8, 59.5, 83.9])
+CD_tunnel = np.array(
+    [0.030, 0.308, 0.469, 0.684, 0.926, 1.228, 1.674, 2.010]
+)
+
+alpha = np.linspace(-90, 90, 361)
+aero = nf.get_aero_from_airfoil("naca0012", alpha=alpha, Re=1.8e6)
+
+fig, ax = plt.subplots(figsize=(6, 4))
+ax.plot(alpha_tunnel, CD_tunnel, "o", color="gray", markersize=7)
+points = ax.scatter(
+    alpha, aero["CD"], s=12, c=aero["analysis_confidence"], vmin=0, vmax=1,
+    cmap=LinearSegmentedColormap.from_list("", ["#c97a00", "#0f6bd0"]),
+)
+fig.colorbar(points, label="Confidence")
+ax.text(74, 2.02, "wind tunnel", ha="right", color="dimgray")
+ax.text(-88, 0.62, "NeuralFoil")
+ax.set(title="After stall, the drag is far too low",
+       xlabel="Angle of attack [°]", ylabel="Drag coefficient CD",
+       xticks=range(-90, 91, 30))
+plt.show()
+```
+
+The color is NeuralFoil's own warning. In the orange parts, `analysis_confidence` is close to 0, so you can notice this error. But look at 20°: the measured drag is already more than twice as high as NeuralFoil's, and the points are still blue. Errors like this one come without a warning, and most of this page is about them.
+
+**Three habits catch most errors of both kinds:**
+
+1. Read `aero["analysis_confidence"]`, and doubt a result below about 0.9.
+2. Compare your inputs with the [range of the training data](#training-range).
+3. Ask whether *XFoil* would be right about your case. NeuralFoil imitates XFoil, with its mistakes.
+
+## The range of the training data {#training-range}
+
+Inside these limits, the networks have seen many similar cases. Outside, they guess.
+
+| Input | Range |
+|---|---|
+| Angle of attack | up to about ±40°, most cases within ±20° |
+| Mach number | 0 to 0.7 |
+| Reynolds number | mostly 10³ to 10⁸ |
+| `n_crit` | 0 to 18 |
+| Shape | most airfoils, from thin plates to thick sections |
+
+These lines count your cases outside of it:
+
+```{python}
+import numpy as np
+
+alpha, Re, mach = np.linspace(-10, 60, 8), 2e6, 0.2  # Your conditions
+outside = (
+    (np.abs(alpha) > 40) | (mach > 0.7) | (Re < 1e3) | (Re > 1e8)
+)
+print(f"{outside.sum()} of {outside.size} cases are outside of this range")
+```
+
+## Large angles of attack {#angles}
+
+**What goes wrong.** After stall (when the air no longer follows the upper side), NeuralFoil imitates XFoil, whose drag is too low there: that is the gap in the figure above. Beyond about 40°, drag and lift lose any meaning. The five sizes do not even agree with each other:
+
+```{python}
+import neuralfoil as nf
+
+for size in nf.MODEL_SIZES:
+    aero = nf.get_aero_from_airfoil(
+        "naca4412", alpha=70, Re=1e6, model_size=size
+    )
+    CD, confidence = aero["CD"], aero["analysis_confidence"]
+    print(f"{size:>6}: CD = {CD:.2f}, confidence = {confidence:.4f}")
+```
+
+**How you notice.** The confidence is practically 0 there. On the way, it falls suddenly, at an angle that depends on the airfoil. At a Reynolds number of 1 million, it falls below 0.9 at 22° for the NACA 0012, and at 27° for the NACA 4412.
+
+**What to do.** Use NeuralFoil through [AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/), which is installed together with it. Its method for airfoils changes over to an empirical model where NeuralFoil has no confidence, and covers the full circle:
+
+```{python}
+import aerosandbox as asb
+
+airfoil = asb.Airfoil("naca0012")
+alpha = np.array([10, 45, 90, 135])
+aero = airfoil.get_aero_from_neuralfoil(
+    alpha=alpha, Re=1.8e6, model_size="large"
+)
+for a, CL, CD in zip(alpha, aero["CL"], aero["CD"]):
+    print(f"{a:3}°: CL = {CL:5.2f}, CD = {CD:.2f}")
+```
+
+At 90°, the drag is now that of the wind tunnel, about 2.1. Two differences to remember: AeroSandbox's default size is `"medium"`, and its results have flat keys such as `aero["Top_Xtr"]`.
+
+## Stall {#stall}
+
+**What goes wrong.** XFoil is optimistic about stall, the loss of lift when the flow separates from the upper side. It assumes that the slow air along the surface is a thin layer, and in a real stall it is not. So the highest lift often comes out too high, and at too large an angle:
+
+```{python}
+alpha = np.linspace(0, 25, 251)
+aero = nf.get_aero_from_airfoil("naca0012", alpha=alpha, Re=1.8e6)
+best = aero["CL"].argmax()
+print(f"NeuralFoil:  highest CL = {aero['CL'][best]:.2f}",
+      f"at {alpha[best]:.0f}°")
+print(f"             confidence = {aero['analysis_confidence'][best]:.2f}")
+print("Wind tunnel: highest CL = 1.33 at 14°, then 0.66 at 20°")
+```
+
+The measurements are from [NACA Technical Note 3361](https://ntrs.nasa.gov/citations/19930084501), as in the figure at the top.
+
+**How you notice.** Not from the confidence, which stays high. XFoil has no trouble with this case, so NeuralFoil sees none either.
+
+**What to do.** Do not design right up to the computed maximum. Keep a distance of several degrees, and take the maximum lift from an experiment if a landing speed or a stall margin depends on it. Comparisons are safer than absolute numbers, but not between airfoils that stall in different ways.
+
+## High Mach numbers {#mach}
+
+**What goes wrong.** NeuralFoil knows compressible flow up to Mach 0.7, but it does not know shocks. Shocks can appear once the air over the airfoil is somewhere faster than sound. This begins at the *critical* Mach number, which can be far below 0.7. Some way above it, the shocks become strong and the drag rises steeply. NeuralFoil does not show this.
+
+AeroSandbox estimates the critical Mach number and the additional drag from shocks:
+
+```{python}
+airfoil = asb.Airfoil("naca0012")
+mach = np.array([0.5, 0.7, 0.8, 1.0])
+plain = nf.get_aero_from_airfoil(airfoil, alpha=2, Re=5e6, mach=mach)
+full = airfoil.get_aero_from_neuralfoil(
+    alpha=2, Re=5e6, mach=mach, model_size="large"
+)
+
+print(f"Critical Mach number: {np.max(full['mach_crit']):.2f}")
+print("Mach  NeuralFoil  AeroSandbox  NeuralFoil's confidence")
+confidence = plain["analysis_confidence"]
+for row in zip(mach, plain["CD"], full["CD"], confidence):
+    print("{:.1f}   {:.4f}      {:.4f}       {:.2f}".format(*row))
+```
+
+The two drag columns differ for two reasons. Near Mach 0.8 and above, AeroSandbox adds the drag of the shocks. Below that, its drag is a little *lower*, because it takes the friction from Mach 0.
+
+**How you notice.** Compare your Mach number with the critical one. The confidence is still above 0.8 at Mach 0.7, and reaches nearly 0 only at about Mach 1. The `analysis_confidence` from AeroSandbox's method does not depend on the Mach number at all.
+
+**What to do.** Above the critical Mach number, use AeroSandbox's method for first estimates. Its shock drag is a simple empirical formula, so use a flow solver that can resolve shocks for a real transonic design.
+
+## Low Reynolds numbers {#low-reynolds}
+
+**What goes wrong.** Below a Reynolds number of about 500,000, the smooth, laminar flow often separates before it becomes turbulent. If it comes back to the surface, it encloses a *separation bubble*, and below 200,000 this bubble can cause much of the drag. If it does not come back, much of the lift is gone. Which of the two happens can depend on tiny disturbances, in XFoil as in reality.
+
+You set the amount of these disturbances with `n_crit`: 9 is an average wind tunnel, 12 to 14 the calm air of a sailplane, 4 to 8 a turbulent tunnel. Here is how much it matters in the computation:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code of this figure"
+#| fig-alt: "Lift divided by drag of the NACA 4412 at 5 degrees against the Reynolds number, for n_crit of 5, 9 and 12. At 80,000 the values are about 48, 39 and 8. Above 200,000 the three lines meet."
+Re = np.geomspace(2e4, 5e5, 200)
+n_crit = np.array([5, 9, 12])
+aero = nf.get_aero_from_airfoil(
+    "naca4412", alpha=5, Re=Re, n_crit=n_crit[:, None]
+)
+glide = aero["CL"] / aero["CD"]
+
+fig, ax = plt.subplots()
+for n, line, color in zip(n_crit, glide, ["gray", "#0f6bd0", "#c97a00"]):
+    ax.semilogx(Re, line, color=color)
+ax.text(3.6e4, 33, "n_crit = 5", color="dimgray", ha="right")
+ax.text(5.6e4, 22, "9", color="#0f6bd0", ha="right")
+ax.text(9.8e4, 15, "12", color="#c97a00")
+ax.set(title="At 80,000, calm air ruins lift / drag",
+       xlabel="Reynolds number", ylabel="Lift / drag",
+       xticks=[2e4, 5e4, 1e5, 2e5, 5e5],
+       xticklabels=["20k", "50k", "100k", "200k", "500k"])
+ax.minorticks_off()
+plt.show()
+```
+
+At the foot of the cliff for `n_crit=12`, XFoil itself sometimes finds no solution. So trust the drop, but not the exact values. Next to a cliff, even the lift can be wrong. For the E387 at 6° and a Reynolds number of 60,000, NASA [measured](https://ntrs.nasa.gov/citations/19890001471) a lift coefficient of 0.66 and a drag coefficient of 0.064, for a rising angle (TM-4062, page 96). For a falling angle, the same tunnel gave far more lift: 0.99 at 6.5°, against 0.69 for a rising one. So two flows are possible, and NeuralFoil, like XFoil, computes the one with more lift:
+
+```{python}
+aero = nf.get_aero_from_airfoil("e387", alpha=6, Re=6e4)
+print(f"NeuralFoil:  CL = {aero['CL']:.2f}, CD = {aero['CD']:.3f}")
+print(f"             confidence = {aero['analysis_confidence']:.2f}")
+print("Wind tunnel: CL = 0.66, CD = 0.064")
+```
+
+**How you notice.** Vary `Re` and `n_crit` a little. If the result jumps, a single number has little meaning. The confidence does not always help: in the figure, it falls to 0.73 for `n_crit=12`, a clear warning, but only to 0.95 for `n_crit=9`.
+
+**What to do.** Compute with `n_crit` of 5, 9 and 12, and choose an airfoil that is good for all three. Or force the transition with a strip of tape, and set `xtr_upper` to its place: see [Can a strip of tape make a wing better?](../tutorials/turbulator.html) Below 100,000, rely on neither NeuralFoil nor XFoil without a measurement.
+
+## Blunt, very thick and strange shapes {#shapes}
+
+**What goes wrong.** There are two separate problems. The first: behind a blunt body, the flow separates over a large area, and XFoil's theory does not hold there. A cylinder is the extreme case. Its drag has been measured many times, and AeroSandbox has a formula fitted to measurements:
+
+```{python}
+from aerosandbox.library.aerodynamics.viscous import Cd_cylinder
+
+angle = np.linspace(0, 2 * np.pi, 161)
+cylinder = np.stack([1 + np.cos(angle), np.sin(angle)], axis=1) / 2
+aero = nf.get_aero_from_coordinates(cylinder, alpha=0, Re=1e5)
+print(f"NeuralFoil: CD = {aero['CD']:.2f}")
+print(f"            confidence = {aero['analysis_confidence']:.2f}")
+print(f"Formula:    CD = {Cd_cylinder(1e5):.2f}")
+```
+
+The second problem: the networks never see your coordinates. They see 18 numbers that describe a smooth shape, fitted to your coordinates ([How it works](how-it-works.qmd#shape)). For most airfoils this is harmless, but for some it is the largest part of the [difference to XFoil](accuracy-and-speed.qmd). Steps, gaps, hinge lines and other small details disappear in this fit. Some foam model airplanes, for example, have a step on the upper side of the wing. The blue line is AeroSandbox's fit, which is very similar to NeuralFoil's:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code of this figure"
+#| fig-alt: "An airfoil with a sharp step on its upper side at half of the chord, in gray, and the smooth shape that NeuralFoil analyzes instead, in blue."
+x = np.linspace(0, 1, 101)
+clean = asb.Airfoil("naca2412")
+camber, half_thickness = clean.local_camber(x), clean.local_thickness(x) / 2
+upper = camber + np.where(x < 0.5, 1, 0) * half_thickness
+upper_points = np.stack([x, upper], axis=1)
+lower_points = np.stack([x, camber - half_thickness], axis=1)
+stepped = asb.Airfoil(
+    "stepped", np.concatenate([upper_points[::-1], lower_points[1:]])
+)
+fitted = stepped.to_kulfan_airfoil()
+
+fig, ax = plt.subplots(figsize=(6, 2.6))
+ax.fill(*stepped.coordinates.T, color="lightgray")
+ax.plot(*fitted.coordinates.T, color="#0f6bd0")
+ax.text(0.27, 0.01, "your shape", color="dimgray")
+ax.text(0.55, 0.06, "what NeuralFoil sees", color="#0f6bd0")
+ax.set(title="The networks see a smooth shape",
+       xlabel="x/c", ylabel="y/c", ylim=(-0.1, 0.13))
+ax.set_aspect("equal")
+plt.show()
+```
+
+**How you notice.** The cylinder's confidence is below our 0.9, but nothing in it says "wrong by a factor of 3". For a blunt body, do not rely on it. For small details, compare your shape with the fit:
+
+```{python}
+x = np.linspace(0.01, 0.99, 99)
+for name in ["naca4412", "e387", "clarky"]:
+    airfoil = asb.Airfoil(name)
+    fitted = airfoil.to_kulfan_airfoil()
+    difference = fitted.local_thickness(x) - airfoil.local_thickness(x)
+    print(f"{name}: at most {np.abs(difference).max():.2%} of the chord")
+```
+
+**What to do.** For flaps, use AeroSandbox, which moves the flap and then lets NeuralFoil analyze the new shape:
+
+```{python}
+flap = asb.ControlSurface(name="flap", deflection=15, hinge_point=0.75)
+airfoil = asb.Airfoil("naca4412")
+for name, surfaces in {"Without flap": [], "With flap": [flap]}.items():
+    aero = airfoil.get_aero_from_neuralfoil(
+        alpha=2, Re=1e6, control_surfaces=surfaces, model_size="large"
+    )
+    CL, CD = aero["CL"].item(), aero["CD"].item()
+    print(f"{name:12}: CL = {CL:.2f}, CD = {CD:.4f}")
+```
+
+We compared this with XFoil for three airfoils and flap angles up to 30°. The lift was within 0.05 up to 15°, and within 0.1 beyond. The drag was too low by 7% on average, and by a third in the worst case. For slotted flaps, steps and blunt bodies, take a flow solver or measurements.
+
+## Inputs that cannot exist {#impossible}
+
+Some values make no physical sense, such as a transition behind the trailing edge. NeuralFoil does not complain. It takes the nearest possible value:
+
+```{python}
+places = [0.2, 1.0, 1.7]
+aero = nf.get_aero_from_airfoil("naca4412", alpha=0, Re=1e6, xtr_upper=places)
+for place, CD in zip(places, aero["CD"]):
+    print(f"Forced transition at {place} chords: CD = {CD:.5f}")
+```
+
+The same holds for forced transition before the leading edge, a negative `n_crit`, and a trailing edge with negative thickness.
+
+**How you notice.** The results stop changing, and their derivatives are zero, which can stop an optimizer. **What to do:** keep your variables inside the limits, with bounds.
+
+## Polars at very fine steps {#wiggles}
+
+**What goes wrong.** A polar in steps of half a degree looks smooth. Its *slope* does not:
+
+```{python}
+#| code-fold: true
+#| code-summary: "Show the code of this figure"
+#| fig-alt: "Slope of the lift curve of the NACA 4412 between -2 and 10 degrees. The largest size shows a sharp wave near 1 degree, the smallest a smoother line."
+alpha = np.linspace(-2, 10, 601)
+fig, ax = plt.subplots()
+for size, color in [("xsmall", "gray"), ("xlarge", "#0f6bd0")]:
+    aero = nf.get_aero_from_airfoil(
+        "naca4412", alpha=alpha, Re=1e6, model_size=size
+    )
+    ax.plot(alpha, np.gradient(aero["CL"], alpha), color=color)
+ax.text(1.8, 0.146, '"xlarge"', color="#0f6bd0")
+ax.text(3.6, 0.119, '"xsmall"', color="dimgray")
+ax.set(title="The slope of the lift is not quite smooth", ylim=(0, 0.17),
+       xlabel="Angle of attack [°]", ylabel="Lift slope [1/°]")
+plt.show()
+```
+
+The large wave near 1° comes from XFoil, where it is even larger: the slope jumps from 0.08 to 0.17, because the transition on the lower side runs to the trailing edge within a fraction of a degree. The larger networks follow such details, and the small ones smooth them out. The tiny ripples beside the wave come from the network.
+
+**How you notice.** Plot the derivative, not the curve.
+
+**What to do.** For a lift slope, fit a line over several degrees. In an optimization, do not trust a gain smaller than the [mean error](accuracy-and-speed.qmd) of the network, about 1% of the drag. Prefer `"medium"` or `"large"` to `"xlarge"` there.
+
+## A wing is not an airfoil {#wings}
+
+NeuralFoil computes a slice of an endless, straight wing. A real wing loses lift and gains drag at its tips, and on swept or very short wings the air also moves sideways. The confidence knows nothing about this. For wings and airplanes, AeroSandbox combines airfoil results with a model of the wing: see [its tutorials](https://peterdsharpe.github.io/AeroSandbox/).
+
+## What the confidence means {#confidence}
+
+During training, the network learned one more thing for each case: whether XFoil found a solution. `analysis_confidence` is, roughly, how likely this is, lowered for inputs far from the training data and for Mach numbers above 0.7. It is not an estimate of the error.
+
+| It warns you about | It misses |
+|---|---|
+| angles beyond about 30° | stall that comes too late |
+| Mach numbers above about 0.75 | shocks between the critical Mach number and 0.75 |
+| shapes and conditions unlike the training data | details that the fit has removed |
+| flow so delicate that XFoil often fails | a bubble that does not close, below a Reynolds number of about 100,000 |
+| blunt bodies, but only weakly | how large an error is |
+
+So a low confidence is a good reason for doubt. A high confidence means only that NeuralFoil is probably close to XFoil, for the smoothed shape. It does not mean close to reality. If a lot depends on a result, check the final design with XFoil itself, and then with an experiment or a more detailed flow solver.

@@ -1,0 +1,165 @@
+---
+title: Questions and answers
+description: "Short answers about NeuralFoil: pressure from the edge velocity, units of the boundary layer, CSV tables, large angles, and why not XFoil or CFD."
+---
+
+```{python}
+#| include: false
+import matplotlib.pyplot as plt
+
+%config InlineBackend.figure_format = "retina"
+CARD, INK, GRAY, BLUE, ORANGE = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+plt.rcParams.update({
+    "figure.figsize": (6, 3.6), "figure.dpi": 100, "figure.constrained_layout.use": True,
+    "figure.constrained_layout.h_pad": 0.1, "figure.constrained_layout.w_pad": 0.1,
+    "figure.facecolor": CARD, "axes.facecolor": CARD, "savefig.facecolor": CARD,
+    "font.size": 13, "text.color": INK, "axes.labelcolor": INK, "axes.edgecolor": GRAY,
+    "xtick.color": GRAY, "ytick.color": GRAY, "axes.prop_cycle": plt.cycler(color=[BLUE, ORANGE, GRAY]),
+    "axes.titlesize": 13, "axes.titleweight": "bold", "axes.titlelocation": "left",
+    "axes.spines.top": False, "axes.spines.right": False, "lines.linewidth": 2.5,
+})
+```
+
+## Results
+
+### How do I get the pressure on the surface? {#pressure}
+
+From the speed at the edge of the boundary layer, `ue_over_vinf`. At low speed, Bernoulli's equation gives the pressure coefficient:
+
+```{python}
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil(
+    "naca4412", alpha=5, Re=1e6, include_boundary_layer=True
+)
+cp = {side: 1 - aero["boundary_layer"][side]["ue_over_vinf"] ** 2
+      for side in ["upper", "lower"]}
+
+print("Upper side, near the nose:", cp["upper"][0].round(2))
+print("Lower side, near the nose:", cp["lower"][0].round(2))
+```
+
+Negative is suction. Each value belongs to a place `nf.bl_x_points` on the chord. As a check, the pressure difference between the two sides, averaged over the chord, must be the force perpendicular to it:
+
+```{python}
+import numpy as np
+
+angle = np.radians(5)
+force = aero["CL"] * np.cos(angle) + aero["CD"] * np.sin(angle)
+
+print(f"From the pressure: {np.mean(cp['lower'] - cp['upper']):.3f}")
+print(f"From CL and CD:    {force:.3f}")
+```
+
+Above about Mach 0.3, air is noticeably compressed, and this function for isentropic flow is better. (It needs a Mach number above 0.)
+
+```{python}
+def pressure_coefficient(ue_over_vinf, mach, gamma=1.4):
+    ratio = 1 + (gamma - 1) / 2 * mach**2 * (1 - ue_over_vinf**2)
+    return 2 / (gamma * mach**2) * (ratio ** (gamma / (gamma - 1)) - 1)
+```
+
+[Can a strip of tape make a wing better?](../tutorials/turbulator.html) uses the boundary layer to answer a real question.
+
+### Which units do `theta` and `H` have? {#units}
+
+`theta`, the momentum thickness, is in chords: multiply it by the chord to get meters. `H`, the kinematic shape factor, has no unit. At low speed, the displacement thickness is `H * theta`, also in chords:
+
+```{python}
+upper = aero["boundary_layer"]["upper"]
+chord = 0.2  # m
+thickness = upper["H"][-1] * upper["theta"][-1] * chord
+
+print(f"{1000 * thickness:.1f} mm near the trailing edge")
+```
+
+At higher Mach numbers, `H * theta` is too small, because the air near the wall is warmer and thinner: by about 7% at Mach 0.4 and 15% at Mach 0.6, compared with XFoil for the NACA 4412 at 1°. Then replace `H` by `H * (1 + 0.113 * Me**2) + 0.290 * Me**2`, the formula that XFoil uses. `Me` is the Mach number at the edge of the boundary layer, roughly `mach * abs(ue_over_vinf)`. This agrees with XFoil within 2%.
+
+### My numbers at large angles are absurd. Why? {#large-angles}
+
+NeuralFoil learned from angles up to about ±40°. Beyond them it still answers, but the answer means nothing. The confidence says so:
+
+```{python}
+aero = nf.get_aero_from_airfoil("naca4412", alpha=[5, 90], Re=1e6)
+
+for i, angle in enumerate([5, 90]):
+    print(f"{angle:2}°: CD = {aero['CD'][i]:.3f}, "
+          f"confidence = {aero['analysis_confidence'][i]:.2f}")
+```
+
+A plate across the wind has a drag coefficient of about 2. For such angles, for example in a wind turbine or a propeller, use the method of AeroSandbox. It is already installed, combines NeuralFoil with a model for separated flow, and covers the full circle:
+
+```{python}
+import aerosandbox as asb
+
+aero = asb.Airfoil("naca4412").get_aero_from_neuralfoil(alpha=90, Re=1e6)
+print(f"90°: CD = {aero['CD']:.2f}")
+```
+
+Versions before 0.3.1 also showed a warning, "overflow encountered in exp". If you see it, upgrade.
+
+### Can it compute flaps, or transonic flow?
+
+Not alone. AeroSandbox's method can do both: [Limits](../guides/limits.qmd) has an example. NeuralFoil itself is for airfoils without a gap or a hinge, up to about Mach 0.7.
+
+### Is a confidence of 0.95 an error of 5%?
+
+No. The confidence is roughly how likely XFoil is to find a solution, lowered when your case is far from the training data. A low value means that you should not use the result. A high value says that it is probably close to XFoil's, which is not the same as close to reality. [When can I trust a NeuralFoil result?](../tutorials/trust.html) looks at this with examples.
+
+### Why does my own airfoil give strange results?
+
+Three things to look at:
+
+- **The order.** An error message, or a confidence near 0, often means that the points are in a wrong order, for example starting at the nose. [Your own airfoil](../get-started/first-result.qmd#own-airfoil) shows the right one.
+- **Missing points.** In a wide gap, NeuralFoil must guess the shape, although the confidence stays high. Draw the points, and you see it.
+- **The unit.** For [coordinates in millimeters](../get-started/inputs-and-outputs.qmd#reynolds-number), the Reynolds number and the moment need care. It is easier to divide by the chord.
+
+### How do I get the thickness or the camber of an airfoil?
+
+AeroSandbox computes both, also for your own points:
+
+```{python}
+airfoil = asb.Airfoil("naca4412")
+# Or your own: asb.Airfoil("Mine", coordinates=my_points)
+
+print(f"Thickness: {airfoil.max_thickness():.3f} chords")
+print(f"Camber:    {airfoil.max_camber():.3f} chords")
+```
+
+## The method
+
+### Why not use XFoil itself?
+
+For one airfoil that you design by hand, XFoil is an excellent tool, and NeuralFoil learned from it. NeuralFoil is the better choice when a program does the asking:
+
+- **It always answers.** XFoil sometimes finds no solution, or a slightly different one if you come from a higher angle. A flight simulator or an optimizer can't wait for that. NeuralFoil gives a number and a confidence, and you decide.
+- **It has derivatives.** They say how the lift and the drag change with each input, the shape included. Optimization with many variables depends on them.
+- **It is smooth.** XFoil's results have small kinks, because of the way in which it computes the transition. An optimizer can get stuck on them. NeuralFoil's coefficients are smooth functions of the flow and of the shape parameters within its limits. The exception is the place of the transition, which stops at 0 and 1.
+- **It is fast.** Once the shape is fitted, the default size is about 90 times faster than XFoil for one case, and more than 2,000 times faster for 100,000 cases in one call. [Accuracy, speed, and which size](../guides/accuracy-and-speed.qmd) has the times.
+- **It is easy to install**, without a Fortran compiler.
+
+The price is an error on top of XFoil's own. For ordinary cases, the drag differs from XFoil's by 1.1% on average if XFoil gets the same smoothed shape, and by about 4% if it gets the points of your file. So before you build something, check the final design with [XFoil](https://web.mit.edu/drela/Public/web/xfoil/).
+
+### Why did it not learn from CFD?
+
+Because it needs millions of examples. One run of XFoil takes a fraction of a second, and one run of a good flow simulation (RANS) takes minutes to hours. With XFoil, NeuralFoil could see far more shapes, so it copes better with shapes that it has never seen.
+
+XFoil is also hard to beat at its own job: airfoils well below the speed of sound, without large separated regions. [This study](https://doi.org/10.1016/j.ast.2016.02.031) compares it with RANS for airfoils with high lift at low Reynolds numbers. For shock waves, CFD is the better teacher, and [others have trained networks on it](https://doi.org/10.1007/s00158-020-02488-5).
+
+### Would a larger network be better?
+
+It would be closer to XFoil, but hardly closer to reality. For the same smoothed shape, the drag from the size `"xlarge"` already differs from XFoil's by only about 1%, and XFoil itself is [further than that from a wind tunnel](../tutorials/trust.html). A larger network would also learn XFoil's small kinks.
+
+The same holds for the shape. Eighteen numbers can't describe a small bump, and this is useful: an optimizer can't invent bumps that only help at a single angle. Mark Drela, the author of XFoil, wrote to NeuralFoil's author: "In practice, this is likely a nice feature and not a bug."
+
+### Can I get the training data?
+
+The [scripts](https://github.com/peterdsharpe/NeuralFoil/tree/HEAD/training) that make it with XFoil are public. The data itself is not yet: it is many gigabytes. [Train your own](../guides/training.qmd) shows what it takes.
+
+### Is NeuralFoil part of AeroSandbox?
+
+AeroSandbox uses NeuralFoil for its airfoils, and NeuralFoil uses AeroSandbox to read them. If you want to design whole wings and airplanes, start with [AeroSandbox](https://peterdsharpe.github.io/AeroSandbox/). If you need airfoil data for a program of your own, NeuralFoil is enough.
+
+## Your question is not here
+
+Ask it in the [issues on GitHub](https://github.com/peterdsharpe/NeuralFoil/issues). For a strange result, add the airfoil, the inputs, and the version from `nf.__version__`.

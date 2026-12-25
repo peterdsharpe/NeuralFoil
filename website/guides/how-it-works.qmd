@@ -1,0 +1,203 @@
+---
+title: "How it works"
+description: "What happens between your airfoil and NeuralFoil's answer: 18 shape numbers, a small neural network, and a lot of aerodynamics that is built in instead of learned."
+open-graph: &card {image: ../assets/social-card.png}  # Social media do not show SVG files
+twitter-card: *card
+---
+
+NeuralFoil is a small neural network with aerodynamics built around it. It learned from millions of results of XFoil what the flow over an airfoil does, and it gives you the answer without solving any flow equation. This is why it is fast and always answers. It also repeats most of XFoil's mistakes.
+
+![From your airfoil to the result.](data-flow.svg){fig-alt="Flow chart. Your airfoil and the flow conditions are turned into 26 numbers. The network runs twice, for your case and for its mirror image. Both results are averaged into 198 numbers. These are turned into CL, CD, CM, confidence, transition and the boundary layer." width="460"}
+
+The first half of this page is for everyone who wants to know what the tool does. [The second half](#network) has the formulas, the sizes and the training data.
+
+## The shape becomes 18 numbers {#shape}
+
+An airfoil file has perhaps 100 points, and each file has other ones. A network needs the same numbers in the same places every time. So NeuralFoil first fits a *Kulfan* shape to your points (also called CST, for class-shape transformation): a smooth basic airfoil, multiplied by a few gentle humps.
+
+- 8 weights for the upper side, from the leading to the trailing edge
+- 8 weights for the lower side
+- 1 weight for the form of the leading edge
+- 1 thickness of the trailing edge
+
+![The 18 shapes that add up to an airfoil.](../figures/kulfan_parameterization_illustration.svg){fig-alt="Eight curves for the upper side, eight for the lower side, one for the leading edge and one for the trailing edge. Their sum is the airfoil in the middle." width="560"}
+
+NeuralFoil makes this fit itself, and does not show it. AeroSandbox makes a very similar one, which you can look at:
+
+```{python}
+import aerosandbox as asb
+
+fitted = asb.Airfoil("naca4412").to_kulfan_airfoil()
+print("Upper weights:", fitted.upper_weights.round(2))
+print("Lower weights:", fitted.lower_weights.round(2))
+print(f"Leading-edge weight: {fitted.leading_edge_weight:.2f}")
+print(f"Trailing-edge thickness: {fitted.TE_thickness:.4f} chords")
+```
+
+Ordinary airfoils fit well: the difference is a small fraction of a percent of the chord. For some of them, even this changes the drag noticeably: see [Accuracy](accuracy-and-speed.qmd). Sharp details, such as a step or a hinge gap, get lost: see [Limits](limits.qmd#shapes).
+
+## What goes in, and what comes out {#in-and-out}
+
+**26 numbers go in.** The network does not see your values directly, but in a form that makes its work easier:
+
+| You give | The network sees | Count |
+|---|---|--:|
+| airfoil | Kulfan parameters | 18 |
+| `alpha` | sin 2α, cos α, sin² α | 3 |
+| `Re` | its logarithm | 1 |
+| `mach` | the same | 1 |
+| `n_crit` | the same, scaled | 1 |
+| `xtr_upper`, `xtr_lower` | the same | 2 |
+
+**198 numbers come out**, although most users read three of them:
+
+| You get | Raw form | Count |
+|---|---|--:|
+| `analysis_confidence` | score | 1 |
+| `CL`, `CD`, `CM` | CL, ln CD, CM | 3 |
+| `transition` | 2 sides | 2 |
+| `boundary_layer` | 3 values, 2 sides, 32 stations | 192 |
+
+The 192 numbers for the boundary layer are computed only if you ask for them. [Inputs and outputs](../get-started/inputs-and-outputs.qmd) explains each key and unit.
+
+## What it does not have to learn {#built-in}
+
+A network that learns from examples gets things nearly right. Some things about airfoils are known exactly, so NeuralFoil builds them in.
+
+**Mirror symmetry.** Turn an airfoil upside down and change the sign of the angle, and the lift changes its sign, while the drag stays the same. NeuralFoil computes each case twice, once as it is and once mirrored, and averages both. So a symmetric airfoil at 0° has no lift at all, up to the rounding error of the computer. A lift of 0.0003 would slowly turn a simulated airplane.
+
+```{python}
+import neuralfoil as nf
+
+aero = nf.get_aero_from_airfoil("naca0012", alpha=0, Re=1e6)
+print(f"CL at 0°:  {aero['CL']:.0e}")
+aero = nf.get_aero_from_airfoil("naca0012", alpha=[-5, 5], Re=1e6)
+print("CL at ±5°:", aero["CL"].round(6))
+print("CD at ±5°:", aero["CD"].round(6))
+```
+
+**A circle of angles.** 360° is the same angle as 0°. With sines and cosines as inputs, this is true by construction. It does not make results at 90° right, because there was nothing to learn from there: see [Limits](limits.qmd#angles).
+
+**Powers become lines.** In many flows, drag follows a power of the Reynolds number: ten times the Reynolds number gives a fixed fraction of the drag. With logarithms of both, this becomes a straight line, which a network learns easily. As a bonus, the drag can never be negative.
+
+**Smooth curves.** The network is made of smooth functions only, so its results have derivatives of every order, and an optimizer can follow them. XFoil's results have small kinks and jumps, because it switches formulas at the transition from laminar to turbulent flow. NeuralFoil has a few exceptions: the transition is cut off at 0 and 1, inputs [beyond their physical limits](limits.qmd#impossible) count as the limit, and the correction of the confidence starts at Mach 0.7. If you give coordinates instead of Kulfan parameters, NeuralFoil also has to find the leading edge among your points.
+
+"Smooth" does not mean "without waves", though: see [Polars at very fine steps](limits.qmd#wiggles).
+
+## How it knows what it does not know {#confidence}
+
+In training, about half of the cases had no result: XFoil gave up. This is useful. The network learned to predict whether XFoil would find a solution, and that is the core of `analysis_confidence`.
+
+But a network can be very sure about things that it has never seen. So NeuralFoil also measures how far your 26 numbers are from the average of the training data, compared with how much they varied there. The further away, the more it lowers the confidence. Above Mach 0.7, the end of the training data, it is lowered once more.
+
+So a high confidence means "probably close to XFoil". It does not mean "close to reality", and it is not an estimate of the error. [Limits](limits.qmd#confidence) lists what it catches and what it misses.
+
+## For researchers: the network {#network}
+
+The rest of this page has the details. The code is short: [`_core.py`](https://github.com/peterdsharpe/NeuralFoil/blob/main/neuralfoil/_core.py) has all of the computation below, and [`_spec.py`](https://github.com/peterdsharpe/NeuralFoil/blob/main/neuralfoil/_spec.py) the order and scaling of the numbers. For NumPy arrays, [`_numpy_inference.py`](https://github.com/peterdsharpe/NeuralFoil/blob/main/neuralfoil/_numpy_inference.py) computes the same faster.
+
+The network is a residual multilayer perceptron, that is, a chain of dense layers in which each pair of layers adds a correction to what came before. Its activation function is Squareplus:
+
+$$
+\phi(z) = \frac{z + \sqrt{z^2 + 1}}{2}
+$$
+
+The first layer takes the inputs $x$, and is followed by the first block:
+
+$$
+\begin{aligned}
+h_0 &= \phi\left(W_\mathrm{in}\,x + b_\mathrm{in}\right) \\
+u_0 &= \phi\left(W_{0,1}\,h_0 + b_{0,1}\right) \\
+h_1 &= h_0 + W_{0,2}\,u_0 + b_{0,2}
+\end{aligned}
+$$
+
+All other blocks, $k \ge 1$, also apply the activation to their input:
+
+$$
+\begin{aligned}
+u_k &= \phi\left(W_{k,1}\,\phi(h_k) + b_{k,1}\right) \\
+h_{k+1} &= h_k + W_{k,2}\,u_k + b_{k,2}
+\end{aligned}
+$$
+
+A last dense layer gives the 198 outputs $y = f(x)$. There is no normalization layer and no dropout.
+
+**Symmetry.** Let $F_x$ and $F_y$ be the matrices that mirror the inputs and the outputs. They swap the upper and the lower side, and change signs where needed. The final result is
+
+$$
+\bar y(x) = \tfrac{1}{2}\left[f(x) + F_y\,f(F_x\,x)\right].
+$$
+
+**Confidence.** The first output is a score $s$ (a logit). With the mean $\mu$ and the covariance matrix $\Sigma$ of the training inputs, $d^2(x) = (x-\mu)^\top \Sigma^{-1} (x-\mu)$ is the squared Mahalanobis distance: the distance from the mean, measured in standard deviations. Its average over the case and its mirror image, $\bar d^2$, lowers the score:
+
+$$
+\begin{aligned}
+\text{confidence} &= \sigma\left(\bar s - \frac{\bar d^2}{2 \cdot 26}\right) \cdot e^{-m^2} \\
+m &= \frac{\max(M - 0.7,\ 0)}{0.23}
+\end{aligned}
+$$
+
+Here, $\sigma$ is the logistic function and $M$ the Mach number.
+
+**Scaling.** The networks work with these quantities:
+
+| Quantity | Scaled |
+|---|---|
+| Reynolds number | (ln Re − 12.5) / 3.5 |
+| `n_crit` | (N − 9) / 4.5 |
+| trailing-edge thickness | 50 t |
+| lift | 2 CL |
+| drag | ln(CD) / 2 + 2 |
+| moment | 20 CM |
+| momentum thickness θ | log₁₀(\|uₑ\| θ Re + 0.1) |
+| kinematic shape factor H | ln(H / 2.6) |
+
+The edge velocity uₑ (relative to the freestream) and the transition points are not scaled.
+
+### Five sizes
+
+| Size | Blocks | Width | Parameters |
+|:--|--:|--:|--:|
+| xsmall | 2 | 56 | 26,000 |
+| small | 3 | 58 | 34,000 |
+| medium | 4 | 92 | 89,000 |
+| large | 5 | 168 | 322,000 |
+| xlarge | 4 | 392 | 1,321,000 |
+
+All five together take 7 MB on disk. Why not larger? The error against XFoil can already be smaller than XFoil's own error against reality. A larger network would mostly learn XFoil's small kinks, and these are what an optimizer should not see.
+
+### Training data
+
+Each training case is one random airfoil in a random flow, computed with XFoil at 7 angles of attack. This section describes the [public generator](https://github.com/peterdsharpe/NeuralFoil/blob/main/training/training_data/sampling.py).
+
+**Shapes.** They start from the 2,174 airfoils in AeroSandbox's database, most of them from the UIUC collection. The generator mixes nine recipes. The largest share, 24%, are blends of three airfoils from the database with random changes. Others are very thick, thin and strongly cambered, wavy, nearly flat, or blunt, and 12% are drawn at random from a box around the database. The odd ones are there on purpose: an optimizer passes through strange shapes on its way.
+
+**Flow.** Reynolds numbers are spread around 300,000 in a wide bell curve on a logarithmic scale: two thirds are between 10,000 and 10 million. 60% of the cases have a Mach number between 0 and 0.7, and the others Mach 0. `n_crit` is uniform between 0 and 18. Each side of the airfoil has forced transition at a random place in one case out of five. Nine out of ten angle sweeps cover ±15°, the others ±32°, plus a random shift of a few degrees. So most angles are within ±20°, and the largest are near ±40°.
+
+**Cylinders.** Cylinders, with their drag from a formula that follows measurements, are also in the public recipe, as an anchor for very thick shapes. They do not make NeuralFoil a tool for cylinders: [Limits](limits.qmd#shapes) has the numbers.
+
+**Tests.** Two sets serve to test the networks:
+
+- 5% of the generated cases, chosen by case so that angles of the same airfoil stay together. They show during training whether the network still learns.
+- 358 airfoils from the UIUC database, computed at ordinary conditions. They are not in the training data of the packaged networks, although blends and variations of airfoils from this database are. All errors in the first table of [Accuracy and speed](accuracy-and-speed.qmd) are from these. The public generator does not keep them apart: it uses the whole database.
+
+The networks in the package went through further stages of training that are not public. [Train your own](training.qmd) says what this means for you.
+
+### Is this "physics-informed"?
+
+Yes, in the sense that the inputs, the outputs, and the structure come from aerodynamics. No, in the narrow sense of a [PINN](https://en.wikipedia.org/wiki/Physics-informed_neural_networks), a network whose training punishes violations of a flow equation. NeuralFoil's training compares results with reference data, nearly all of it from XFoil.
+
+### The paper describes version 0.3 {#paper}
+
+The ideas on this page were first published in [the NeuralFoil paper](https://arxiv.org/abs/2503.16323) and in [Peter Sharpe's PhD thesis](https://dspace.mit.edu/handle/1721.1/157809). Both explain them in more depth, with references. But they describe NeuralFoil 0.3. These things have changed since:
+
+| | In the paper (0.3) | Now |
+|---|---|---|
+| Networks | 8 sizes, plain layers | 5 sizes, residual blocks |
+| Activation | Swish | Squareplus |
+| Mach number | correction formula afterwards | an input that the network learned |
+| Inputs | 25 | 26 |
+| Errors and times | outdated | [on this site](accuracy-and-speed.qmd) |
+
+The paper's method for large angles and transonic flow is not in the `neuralfoil` package itself. You get it through AeroSandbox.
