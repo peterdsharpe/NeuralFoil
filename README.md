@@ -114,7 +114,7 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | Arrays of length 1 for scalar inputs | Numbers. `aero["CL"][0]` still works, with a `DeprecationWarning`. Loops, `len()`, `np.concatenate()`, and an index on a computed value such as `aero["CL"] / aero["CD"]` do not: remove them, or pass `alpha=[5]` to get arrays. PyTorch needs `float(aero["CL"])` |
 | Boundary layer always returned | Only with `include_boundary_layer=True`. Without it, reading an old key such as `aero["upper_bl_H_0"]` evaluates the model a second time |
 | `get_aero_from_airfoil(airfoil, 5, 1e6, 9)` | `get_aero_from_airfoil(airfoil, 5, 1e6, n_crit=9)`: arguments after `Re` are keyword-only |
-| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case |
+| Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case: `pd.DataFrame({key: aero[key] for key in ("CL", "CD", "CM")})` does |
 | JAX and PyTorch arrays gave NumPy results | They give arrays of the same library, in a plain dictionary with the new keys only |
 | No Mach number | `mach=0.3` |
 | Python 3.10+ | Python 3.11+ |

@@ -139,7 +139,8 @@ def get_aero_from_kulfan_parameters(
             - "H": Boundary-layer kinematic shape factor at those locations.
             - "ue_over_vinf": Ratio of edge velocity to freestream velocity at those locations.
               As in XFoil, it is positive for flow toward the trailing edge on the upper surface,
-              and negative for flow toward the trailing edge on the lower surface.
+              and negative for flow toward the trailing edge on the lower surface. At low Mach
+              numbers, the pressure coefficient is ``1 - ue_over_vinf**2``.
 
         For a single case (scalars, and weights of shape ``(8,)``), the coefficients are numbers
         and each boundary-layer leaf has shape ``(32,)``. Otherwise, the coefficients have the
