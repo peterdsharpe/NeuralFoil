@@ -236,6 +236,25 @@ def test_torch_compile_makes_one_graph():
         torch.testing.assert_close(actual, expected)
 
 
+def test_export_for_any_number_of_airfoils():
+    """Without Python, and with a number of airfoils that is not known in advance."""
+    torch, jax = Torch().torch, Jax().jax
+    airfoils = np.stack([COORDINATES * [1.0, thickness] for thickness in (0.8, 1.0, 1.2, 0.9)])
+
+    class Model(torch.nn.Module):
+        def forward(self, coordinates):
+            return nf.get_aero_from_coordinates(coordinates, alpha=3.0, Re=1e6)["CD"]
+
+    batch = ({0: torch.export.Dim("n_airfoils", min=2)},)
+    exported = torch.export.export(Model(), (torch.tensor(airfoils[:3]),), dynamic_shapes=batch)
+    expected = nf.get_aero_from_coordinates(airfoils, alpha=3.0, Re=1e6)["CD"]
+    np.testing.assert_allclose(exported.module()(torch.tensor(airfoils)), expected, rtol=1e-9)
+
+    shape = jax.export.symbolic_shape(f"n, {len(COORDINATES)}, 2")
+    exported = jax.export.export(jax.jit(Model().forward))(jax.ShapeDtypeStruct(shape, float))
+    np.testing.assert_allclose(exported.call(airfoils), expected, rtol=1e-9)
+
+
 def test_torch_forward_mode_in_single_precision():
     """PyTorch gives a 0-d tensor times a number a derivative in double precision."""
     torch = Torch().torch

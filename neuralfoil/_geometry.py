@@ -11,7 +11,6 @@ from neuralfoil._arrays import (
     as_like,
     full_precision,
     is_casadi,
-    is_torch,
     join,
     library,
     torch_is_compiling,
@@ -108,18 +107,19 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     # the surface through the farthest point and its neighbors along parabolas.
     x_TE, y_TE = (x[..., :1] + x[..., -1:]) / 2, (y[..., :1] + y[..., -1:]) / 2
     points = xp.stack([x, y, (x - x_TE) ** 2 + (y - y_TE) ** 2])
+    index = as_like(np.arange(n_points), x)
     nose = xp.argmax(points[2, ..., 1:-1], -1)[..., None] + 1
-    take = xp.take_along_dim if is_torch(x) else xp.take_along_axis
-    previous, farthest, following = (take(points, (nose + i)[None], -1) for i in (-1, 0, 1))
+    previous, farthest, following = (
+        xp.sum(xp.where(index == nose + i, points, 0.0), -1)[..., None] for i in (-1, 0, 1)
+    )
     steps = farthest - previous, following - farthest
-    a, b = (
-        xp.sqrt(step[0] ** 2 + step[1] ** 2 + 1e-30) for step in steps
-    )  # Not 0: repeated points
+    # The tiny numbers only matter for repeated points, which have a distance of zero.
+    a, b = (xp.sqrt(step[0] ** 2 + step[1] ** 2 + 1e-30) for step in steps)
     before, after = steps[0] / a, steps[1] / b
     bend = before - after
     distance = (before[2] * b + after[2] * a) / (2 * (bend[2] + 1e-30))
     x_LE, y_LE, _ = farthest + distance * (before * b + after * a - distance * bend) / (a + b)
-    is_upper = as_like(np.arange(n_points), x) <= xp.where(distance < 0, nose - 1, nose)
+    is_upper = index <= xp.where(distance < 0, nose - 1, nose)
 
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
     # Real trailing edges are up to 0.24 chords thick. Only NumPy can always look at its values.
