@@ -169,9 +169,10 @@ def test_released_aerosandbox_interface():
     direct = nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=1e6, model_size="medium")
     conditions = dict(Re=1e6, model_size="medium", include_360_deg_effects=False)
     aero = airfoil.get_aero_from_neuralfoil(alpha=ALPHA, **conditions)
-    # Its compressibility correction changes the lift by 0.5% even at Mach 0.
+    # Its compressibility correction changes the lift by 0.5% even at Mach 0, and it takes one of the
+    # points as the leading edge.
     np.testing.assert_allclose(aero["CL"], direct["CL"], rtol=1e-2)
-    np.testing.assert_allclose(aero["Top_Xtr"], direct["transition"]["upper"], atol=1e-3)
+    np.testing.assert_allclose(aero["Top_Xtr"], direct["transition"]["upper"], atol=1e-2)
 
     alpha = casadi.MX.sym("alpha", len(ALPHA))
     symbolic = airfoil.get_aero_from_neuralfoil(alpha=alpha, **conditions)

@@ -5,7 +5,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from neuralfoil._arrays import Array, as_like, full_precision, is_casadi, join, library
+from neuralfoil._arrays import Array, as_like, full_precision, is_casadi, is_torch, join, library
 from neuralfoil._spec import N_WEIGHTS_PER_SIDE
 
 
@@ -73,11 +73,23 @@ def fit_kulfan_parameters(coordinates: Any) -> tuple[dict[str, Array], Placement
     area = xp.sum(x * xp.roll(y, -1, -1) - xp.roll(x, -1, -1) * y, -1)[..., None]
     x, y = (xp.where(area < 0, xp.flip(values, (-1,)), values) for values in (x, y))
 
-    # The leading edge is the point farthest from the trailing edge. Move the chord to (0, 1).
+    # The leading edge is farthest from the trailing edge, and mostly lies between two points. Follow
+    # the surface through the farthest point and its neighbors along parabolas.
     x_TE, y_TE = (x[..., :1] + x[..., -1:]) / 2, (y[..., :1] + y[..., -1:]) / 2
-    index = as_like(np.arange(n_points), x)
-    nose = xp.argmax((x - x_TE) ** 2 + (y - y_TE) ** 2, -1)[..., None]
-    x_LE, y_LE = (xp.sum(xp.where(index == nose, v, 0.0), -1)[..., None] for v in (x, y))
+    points = xp.stack([x, y, (x - x_TE) ** 2 + (y - y_TE) ** 2])
+    nose = xp.argmax(points[2, ..., 1:-1], -1)[..., None] + 1
+    take = xp.take_along_dim if is_torch(x) else xp.take_along_axis
+    previous, farthest, following = (take(points, (nose + i)[None], -1) for i in (-1, 0, 1))
+    steps = farthest - previous, following - farthest
+    a, b = (
+        xp.sqrt(step[0] ** 2 + step[1] ** 2 + 1e-30) for step in steps
+    )  # Not 0: repeated points
+    before, after = steps[0] / a, steps[1] / b
+    bend = before - after
+    distance = (before[2] * b + after[2] * a) / (2 * (bend[2] + 1e-30))
+    x_LE, y_LE, _ = farthest + distance * (before * b + after * a - distance * bend) / (a + b)
+    is_upper = as_like(np.arange(n_points), x) <= xp.where(distance < 0, nose - 1, nose)
+
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
     cos, sin = (x_TE - x_LE) / chord, (y_TE - y_LE) / chord
     x, y = (
@@ -87,7 +99,7 @@ def fit_kulfan_parameters(coordinates: Any) -> tuple[dict[str, Array], Placement
 
     basis = as_like(_BASIS, x)
     with full_precision(x):
-        A = _shape_functions(xp.clip(x, 0, None), index <= nose) @ basis
+        A = _shape_functions(xp.clip(x, 0, None), is_upper) @ basis
         normal_matrix, projection = A.mT @ A, A.mT @ y[..., None]
         inverse = xp.linalg.inv(normal_matrix + n_points * as_like(_RIDGE, x))
         solution = inverse @ projection

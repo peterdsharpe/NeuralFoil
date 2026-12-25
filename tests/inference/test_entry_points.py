@@ -223,8 +223,20 @@ def test_every_entry_point_passes_on_every_condition(airfoil, tmp_path):
             np.testing.assert_allclose(
                 _spec.get_key_path(aero, key_path),
                 _spec.get_key_path(expected, key_path),
-                rtol=1e-6,
+                rtol=5e-3,
+                atol=2e-3,  # AeroSandbox takes one of the points as the leading edge
             )
+
+
+@pytest.mark.parametrize("start", [0, 10, 20, 30])
+def test_leading_edge_can_lie_between_two_points(start):
+    """Points at other places of the same shape must give about the same result."""
+    shape = asb.KulfanAirfoil("e387").to_airfoil(n_coordinates_per_side=1000).coordinates
+    points = np.unique([0, *range(start, len(shape), 40), len(shape) - 1])
+    expected = nf.get_aero_from_coordinates(shape, alpha=ALPHA, Re=1e6)
+    actual = nf.get_aero_from_coordinates(shape[points], alpha=ALPHA, Re=1e6)
+    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.005)
+    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.05)
 
 
 def test_order_of_the_coordinates_does_not_matter():
