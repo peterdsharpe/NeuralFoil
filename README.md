@@ -114,6 +114,7 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | Boundary layer always returned | Only with `include_boundary_layer=True`. Without it, reading an old key such as `aero["upper_bl_H_0"]` evaluates the model a second time |
 | `get_aero_from_airfoil(airfoil, 5, 1e6, 9)` | `get_aero_from_airfoil(airfoil, 5, 1e6, n_crit=9)`: arguments after `Re` are keyword-only |
 | Loops over `aero`, and `pd.DataFrame(aero)`, see flat keys | They see the new keys, some of which hold dictionaries, so `pd.DataFrame(aero)` no longer gives one row per case |
+| JAX and PyTorch arrays gave NumPy results | They give arrays of the same library, in a plain dictionary with the new keys only |
 | No Mach number | `mach=0.3` |
 | Python 3.10+ | Python 3.11+ |
 | 8 model sizes, `"xxsmall"` to `"xxxlarge"` | 5 model sizes, `"xsmall"` to `"xlarge"`. `"xxsmall"`, `"xxlarge"` and `"xxxlarge"` select `"xsmall"`, `"large"` and `"xlarge"`, which are faster and more accurate. The same name is a different network, so choose again from the [table below](#speed) |
@@ -184,7 +185,23 @@ Here, NeuralFoil achieves performance comparable to expert-designed airfoils. Th
 
 ### Derivatives
 
-NeuralFoil gives exact derivatives through [CasADi](https://web.casadi.org/), which is installed along with AeroSandbox. AeroSandbox's optimization problems use them automatically. To get them yourself, pass CasADi symbols for the operating conditions or the Kulfan shape parameters, then differentiate the outputs:
+NeuralFoil computes in the array library of its inputs, so [JAX](https://docs.jax.dev), [PyTorch](https://pytorch.org), and [CasADi](https://web.casadi.org/) can all give you exact derivatives. For example, JAX can differentiate the drag with respect to the angle of attack and every point on the airfoil:
+
+```python
+import aerosandbox as asb
+import jax
+import neuralfoil as nf
+
+def drag(alpha, coordinates):
+    return nf.get_aero_from_coordinates(coordinates, alpha=alpha, Re=5e6)["CD"]
+
+coordinates = asb.Airfoil("naca4412").coordinates
+CD, (dCD_dalpha, dCD_dcoordinates) = jax.value_and_grad(drag, argnums=(0, 1))(5.0, coordinates)
+```
+
+This works for all numeric inputs, also inside `jax.jit`, and `jax.vmap` evaluates many airfoils at once. (JAX uses single precision unless you turn on `jax_enable_x64`.) PyTorch tensors work in the same way, also on a GPU. The outputs are arrays of the same library. With NumPy alone, you can use the complex-step method for all inputs except coordinates.
+
+AeroSandbox's optimization problems use CasADi, and get these derivatives automatically. To use CasADi yourself, pass symbols for the operating conditions or the Kulfan shape parameters (coordinates can't be symbols), then differentiate the outputs:
 
 ```python
 import aerosandbox as asb
@@ -283,7 +300,7 @@ Why not just use XFoil directly?
 > XFoil is a truly excellent piece of aerospace software engineering and is the gold standard of airfoil analysis, for good reason. When its assumptions hold (airfoils in subsonic flow without massive separation), [**XFoil's accuracy actually exceeds that of RANS CFD**](https://www.sciencedirect.com/science/article/abs/pii/S1270963816300839), yet it has ~1000x lower computational cost. XFoil shines in particular for human-in-the-loop airfoil design. However, XFoil is not the right tool for all applications, for a few reasons:
 > 
 > - XFoil exhibits hysteresis: you can get slightly different solutions (for the same airfoil, α, and Re) depending on whether you sweep α up or down, as Newton iteration is resumed from the last converged solution and uniqueness is not guaranteed. This hysteresis can be a big problem for design optimization.
-> - XFoil is not differentiable, in the sense that it doesn't tell you how performance changes w.r.t. airfoil shape (via, for example, an adjoint). NeuralFoil does, with [exact derivatives through CasADi](#derivatives). Beyond that, the "path to obtain an efficient gradient" is very straightforward for NeuralFoil's pure NumPy code, where many excellent options exist (e.g., [JAX](https://github.com/jax-ml/jax)). In contrast, gradient options for Fortran code (the language XFoil is in) either don't exist or are significantly less advanced (e.g., Tapenade). The most promising option for XFoil is probably [CMPLXFOIL](https://github.com/mdolab/CMPLXFOIL), which computes complex-step (effectively, forward-mode) gradients. However, even if you can get a gradient from XFoil, it still may not be very useful, because...
+> - XFoil is not differentiable, in the sense that it doesn't tell you how performance changes w.r.t. airfoil shape (via, for example, an adjoint). NeuralFoil does, with [exact derivatives from JAX, PyTorch, or CasADi](#derivatives). In contrast, gradient options for Fortran code (the language XFoil is in) either don't exist or are significantly less advanced (e.g., Tapenade). The most promising option for XFoil is probably [CMPLXFOIL](https://github.com/mdolab/CMPLXFOIL), which computes complex-step (effectively, forward-mode) gradients. However, even if you can get a gradient from XFoil, it still may not be very useful, because...
 > - [XFoil's solutions intrinsically lack C<sup>1</sup>-continuity](https://github.com/peterdsharpe/NeuralFoil/blob/master/studies/nf_vs_xf_smoothness_demo.svg). NeuralFoil, by contrast, is guaranteed to be C<sup>∞</sup>-continuous by construction (except for its transition locations, which are clipped to [0, 1]). This is critical for gradient-based optimization.
 >   - Even if one tries to compute gradients of XFoil's outputs by finite-differencing or complex-stepping, these gradients are often inaccurate.
 >   - Notably, this is *not* just due to limited precision of XFoil's reported outputs - even at arbitrary floating point precision, its actual mathematical formulation is fundamentally not C<sup>1</sup>-continuous.

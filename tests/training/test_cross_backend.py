@@ -1,4 +1,4 @@
-"""Verify equivalence between the NumPy/CasADi and PyTorch model backends."""
+"""Verify that the model core gives the same results with NumPy and PyTorch."""
 
 from itertools import pairwise
 
@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from neuralfoil import _backend_numpy, _backend_torch, _core, _spec
+from neuralfoil import _core, _spec
 from neuralfoil._artifact import _add_fused_confidence_distribution
 from training.model import Net, _whitener_from_covariance
 
@@ -68,7 +68,6 @@ def test_core_torch_matches_numpy_float64(numpy_weights, numpy_distribution, x_b
         torch.tensor(x_batch, dtype=torch.float64),
         [(torch.tensor(w), torch.tensor(b)) for w, b in numpy_weights],
         {key: torch.tensor(value) for key, value in numpy_distribution.items()},
-        backend=_backend_torch,
     )
 
     np.testing.assert_allclose(y_torch.numpy(), y_numpy, rtol=1e-12, atol=1e-12)
@@ -105,8 +104,8 @@ def test_residual_blocks_start_as_identities():
         torch.testing.assert_close(second_layer.weight, torch.zeros_like(second_layer.weight))
         torch.testing.assert_close(second_layer.bias, torch.zeros_like(second_layer.bias))
 
-    expected = _backend_torch.squareplus(net.net[0](x))
-    actual = _core.hidden_layers(x, layers, backend=_backend_torch)
+    expected = _core.squareplus(net.net[0](x))
+    actual = _core.hidden_layers(x, layers)
     torch.testing.assert_close(actual, expected)
 
 
@@ -125,7 +124,7 @@ def test_training_net_matches_numpy_inference(numpy_weights, distribution, x_bat
     x = torch.tensor(x_batch, dtype=torch.float64, requires_grad=True)
     y_torch = net(x)
 
-    # Use Net's whitener to isolate backend math from factorization roundoff.
+    # Use Net's whitener to isolate the model core from factorization roundoff.
     y_numpy = _core.evaluate_fused(
         x_batch,
         numpy_weights,
@@ -156,7 +155,6 @@ def test_core_torch_float32_close_to_float64(numpy_weights, numpy_distribution, 
             key: torch.tensor(value, dtype=torch.float32)
             for key, value in numpy_distribution.items()
         },
-        backend=_backend_torch,
     )
     np.testing.assert_allclose(y32.numpy(), y64, rtol=2e-3, atol=1e-4)
 
@@ -170,8 +168,8 @@ def test_squareplus_preserves_the_negative_tail(dtype, value):
     root = np.sqrt(1 + np.square(x))
     expected = 0.5 / (root - x)
 
-    actual_numpy = _backend_numpy.squareplus(x)
-    actual_torch = _backend_torch.squareplus(torch.as_tensor(x)).numpy()
+    actual_numpy = _core.squareplus(x)
+    actual_torch = _core.squareplus(torch.as_tensor(x)).numpy()
 
     assert actual_numpy > 0
     np.testing.assert_allclose(actual_numpy, expected, rtol=2 * np.finfo(dtype).eps)
@@ -199,7 +197,6 @@ def test_mahalanobis_is_stable_under_mixed_precision(autocast_dtype, distributio
         actual = _core.squared_mahalanobis_distance(
             x_tensor,
             torch_distribution,
-            backend=_backend_torch,
         )
 
     assert actual.dtype == torch.float32
@@ -229,7 +226,6 @@ def test_mahalanobis_is_stable_under_mixed_precision(autocast_dtype, distributio
             x_tensor,
             torch_layers,
             torch_distribution,
-            backend=_backend_torch,
         )
 
     assert actual_fused.dtype == torch.float32

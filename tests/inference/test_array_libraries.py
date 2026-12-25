@@ -1,0 +1,208 @@
+"""NeuralFoil computes in the array library of its inputs, so JAX and PyTorch can differentiate it.
+
+NumPy's results are the reference for values, and its complex-step derivatives for gradients: these
+have no truncation error.
+"""
+
+import warnings
+
+import aerosandbox as asb
+import casadi as ca
+import numpy as np
+import pytest
+
+import neuralfoil as nf
+
+KULFAN_PARAMETERS = asb.KulfanAirfoil("naca2412").kulfan_parameters
+CONDITIONS = {"mach": 0.2, "n_crit": 7.0, "xtr_upper": 0.8, "xtr_lower": 0.9}
+COORDINATES = asb.Airfoil("e387").repanel(50).coordinates
+OUTPUTS = ("analysis_confidence", "CL", "CD", "CM")
+
+
+def _imaginary_part(function, x, direction):
+    """The derivative of a NumPy function in one direction, by the complex-step method."""
+    return np.imag(function(x + 1e-30j * direction)) / 1e-30
+
+
+class Jax:
+    def __init__(self):
+        self.jax = pytest.importorskip("jax")
+        self.jax.config.update("jax_enable_x64", True)
+        self.Array = self.jax.Array
+
+    def array(self, x, dtype="float64"):
+        return self.jax.numpy.asarray(x, dtype=dtype)
+
+    def grad(self, function):
+        return self.jax.grad(function)
+
+    def gradient(self, function, x):
+        return np.asarray(self.jax.grad(function)(self.array(x)))
+
+    def vmap(self, function, x):
+        return self.jax.vmap(function)(self.array(x))
+
+
+class Torch:
+    def __init__(self):
+        self.torch = pytest.importorskip("torch")
+        self.Array = self.torch.Tensor
+
+    def array(self, x, dtype="float64"):
+        return self.torch.tensor(np.asarray(x), dtype=getattr(self.torch, dtype))
+
+    def grad(self, function):
+        return self.torch.func.grad(function)
+
+    def gradient(self, function, x):
+        x = self.array(x).requires_grad_()
+        return self.torch.autograd.grad(function(x), x)[0].numpy()
+
+    def vmap(self, function, x):
+        return self.torch.func.vmap(function)(self.array(x))
+
+
+@pytest.fixture(params=[Jax, Torch], ids=["jax", "torch"], scope="module")
+def library(request):
+    return request.param()
+
+
+def _leaves(tree):
+    """The arrays of a result in the order of their keys, which JAX sorts."""
+    for key in sorted(tree):
+        yield from _leaves(tree[key]) if isinstance(tree[key], dict) else [tree[key]]
+
+
+@pytest.mark.parametrize("dtype, tolerance", [("float64", 1e-10), ("float32", 1e-3)])
+@pytest.mark.parametrize("alpha", [3.0, [-5.0, 3.0, 12.0]], ids=["one case", "three cases"])
+def test_results_match_numpy(library, dtype, tolerance, alpha):
+    options = CONDITIONS | {"Re": 1e6, "include_boundary_layer": True}
+    actual = nf.get_aero_from_airfoil("naca2412", alpha=library.array(alpha, dtype), **options)
+    expected = nf.get_aero_from_airfoil("naca2412", alpha=alpha, **options)
+
+    for x, reference in zip(_leaves(actual), _leaves(expected), strict=True):
+        assert isinstance(x, library.Array)
+        assert dtype in str(x.dtype)
+        assert x.shape == np.shape(reference)
+        np.testing.assert_allclose(np.asarray(x), reference, rtol=tolerance, atol=tolerance)
+
+
+@pytest.mark.parametrize("output", OUTPUTS)
+@pytest.mark.parametrize("name", ["alpha", "Re", "mach", "n_crit", "xtr_upper", "upper_weights"])
+def test_gradients_match_the_complex_step(library, name, output):
+    values = CONDITIONS | {"alpha": 3.0, "Re": 1e6}
+    values["upper_weights"] = KULFAN_PARAMETERS["upper_weights"]
+
+    def function(x):
+        inputs = values | {name: x}
+        kulfan_parameters = KULFAN_PARAMETERS | {"upper_weights": inputs.pop("upper_weights")}
+        return nf.get_aero_from_kulfan_parameters(kulfan_parameters, **inputs)[output]
+
+    x = np.asarray(values[name])
+    actual = np.ravel(library.gradient(function, x))
+    directions = np.eye(x.size).reshape(x.size, *x.shape)
+    expected = [_imaginary_part(function, x, direction) for direction in directions]
+    np.testing.assert_allclose(actual, expected, rtol=1e-9, atol=1e-15)
+
+
+@pytest.mark.parametrize("output", ["CL", "CD", "CM"])
+@pytest.mark.parametrize("order", [1, -1], ids=["upper side first", "lower side first"])
+def test_gradient_for_coordinates(library, output, order):
+    coordinates = COORDINATES[::order].copy()
+    # A smooth change of the shape that keeps both edges
+    bump = np.zeros_like(coordinates)
+    bump[:, 1] = np.sin(np.pi * np.clip(coordinates[:, 0], 0, 1)) * (1 + coordinates[:, 0])
+
+    def function(x):
+        return nf.get_aero_from_coordinates(x, alpha=3.0, Re=1e6)[output]
+
+    gradient = library.gradient(function, coordinates)
+    difference = function(coordinates + 1e-6 * bump) - function(coordinates - 1e-6 * bump)
+    np.testing.assert_allclose(np.sum(gradient * bump), difference / 2e-6, rtol=1e-4)
+
+
+def test_vmap_over_airfoils(library):
+    airfoils = [asb.Airfoil(name).repanel(50).coordinates for name in ("naca2412", "e387", "s1223")]
+
+    def function(coordinates):
+        return nf.get_aero_from_coordinates(coordinates, alpha=3.0, Re=1e6)["CD"]
+
+    actual = library.vmap(function, np.stack(airfoils))
+    np.testing.assert_allclose(actual, list(map(function, airfoils)), rtol=1e-9)
+    gradients = library.vmap(library.grad(function), np.stack(airfoils))
+    expected = [library.gradient(function, coordinates) for coordinates in airfoils]
+    np.testing.assert_allclose(gradients, expected, rtol=1e-6, atol=1e-12)
+
+
+def test_lists_integers_and_shapes(library):
+    def CL(alpha):
+        return nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CL"]
+
+    expected = CL([1.0, 2.0, 3.0])
+    in_list = CL([library.array(1.0), 2, library.array(3.0)])
+    in_object_array = np.empty(3, dtype=object)
+    in_object_array[:] = [library.array(1.0), 2, library.array(3.0)]
+    integers = CL(library.array([1, 2, 3], "int32"))
+    np.testing.assert_allclose(in_list, expected, rtol=1e-12)
+    np.testing.assert_allclose(CL(in_object_array), expected, rtol=1e-12)
+    np.testing.assert_allclose(integers, expected, rtol=1e-3)
+    assert integers.dtype == (1.0 * library.array([1, 2, 3], "int32")).dtype
+    with pytest.raises(ValueError, match="one-dimensional"):
+        CL(library.array(np.ones((2, 3))))
+
+    points = [[library.array(x), library.array(y)] for x, y in COORDINATES]
+    actual = nf.get_aero_from_coordinates(points, alpha=3.0, Re=1e6)["CL"]
+    expected = nf.get_aero_from_coordinates(COORDINATES, alpha=3.0, Re=1e6)["CL"]
+    np.testing.assert_allclose(actual, expected, rtol=1e-9)
+
+
+def test_jax_traces_the_whole_result():
+    jax = Jax().jax
+    options = {"alpha": 3.0, "Re": 1e6, "include_boundary_layer": True}
+
+    @jax.jit
+    def function(coordinates):
+        return nf.get_aero_from_coordinates(coordinates, **options)
+
+    expected = nf.get_aero_from_coordinates(COORDINATES, **options)
+    for x, reference in zip(_leaves(function(COORDINATES)), _leaves(expected), strict=True):
+        np.testing.assert_allclose(x, reference, rtol=1e-9)
+
+
+def test_torch_mixed_precision_changes_nothing():
+    """Sixteen bits have too few digits, as inputs and in PyTorch's automatic mixed precision."""
+    torch = Torch().torch
+    coordinates = torch.tensor(COORDINATES, dtype=torch.float32)
+    expected = nf.get_aero_from_coordinates(coordinates, alpha=3.0, Re=1e6)
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        actual = nf.get_aero_from_coordinates(coordinates, alpha=3.0, Re=1e6)
+    assert all(torch.equal(actual[output], expected[output]) for output in OUTPUTS)
+
+    alpha = torch.tensor(3.0, dtype=torch.bfloat16)
+    aero = nf.get_aero_from_coordinates(coordinates, alpha=alpha, Re=1e6)
+    assert all(torch.equal(aero[output], expected[output]) for output in OUTPUTS)
+
+
+def test_torch_keeps_the_device():
+    torch = Torch().torch
+    if not torch.cuda.is_available():
+        pytest.skip("needs a GPU")
+    options = {"alpha": 3.0, "Re": 1e6, "include_boundary_layer": True}
+    actual = nf.get_aero_from_coordinates(torch.tensor(COORDINATES, device="cuda"), **options)
+    expected = nf.get_aero_from_coordinates(COORDINATES, **options)
+    for x, reference in zip(_leaves(actual), _leaves(expected), strict=True):
+        assert x.device.type == "cuda"
+        np.testing.assert_allclose(x.cpu(), reference, rtol=1e-9)
+
+
+@pytest.mark.parametrize("output", OUTPUTS)
+def test_complex_step_matches_casadi(output):
+    symbol = ca.MX.sym("alpha")
+
+    def function(alpha):
+        return nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, alpha=alpha, Re=1e6)[output]
+
+    gradient = ca.Function("gradient", [symbol], [ca.gradient(function(symbol), symbol)])
+    with warnings.catch_warnings(action="error"):
+        actual = _imaginary_part(function, np.array([-5.0, 3.0]), 1.0)
+    np.testing.assert_allclose(actual, [float(gradient(-5.0)), float(gradient(3.0))], rtol=1e-9)

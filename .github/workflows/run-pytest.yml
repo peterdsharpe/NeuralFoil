@@ -85,7 +85,7 @@ jobs:
           enable-cache: true
       - name: Test with pytest
         run: |
-          uv run --python 3.13 --group dev pytest tests/training
+          uv run --python 3.13 --group dev pytest tests/training tests/inference/test_array_libraries.py
 
   integration-tests:
     runs-on: ubuntu-latest

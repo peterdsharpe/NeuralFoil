@@ -7,7 +7,8 @@ from typing import Any
 
 import numpy as np
 
-from neuralfoil import _backend_numpy, _spec
+from neuralfoil import _spec
+from neuralfoil._arrays import feature_item
 
 # Each retired model size, with the current one that is both faster and more accurate.
 _RETIRED_SIZES = {"xxsmall": "xsmall", "xxlarge": "large", "xxxlarge": "xlarge"}
@@ -74,9 +75,9 @@ class _Number(np.float64):
 
 
 def number_or_array(value: Any) -> Any:
-    """Turn a zero-dimensional result into a number, and leave arrays and CasADi values alone."""
-    is_scalar = isinstance(value, (np.floating, np.ndarray)) and value.ndim == 0
-    return _Number(value) if is_scalar else value
+    """Turn a real zero-dimensional NumPy result into a number, and leave other values alone."""
+    is_number = isinstance(value, (np.generic, np.ndarray)) and value.ndim == 0
+    return _Number(value) if is_number and value.dtype.kind == "f" else value
 
 
 class AeroResult(dict):
@@ -102,7 +103,7 @@ class AeroResult(dict):
             return _spec.get_key_path(self, key_path)
         source = self if "boundary_layer" in self else self._full_result
         profile = _spec.get_key_path(source, key_path)
-        return number_or_array(_backend_numpy.feature_item(profile, station))
+        return number_or_array(feature_item(profile, station))
 
     def __missing__(self, key: Any) -> Any:
         if key in _FLAT_KEYS:

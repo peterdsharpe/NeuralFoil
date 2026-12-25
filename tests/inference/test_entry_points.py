@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import aerosandbox as asb
+import casadi as ca
 import numpy as np
 import pytest
 
@@ -282,3 +283,37 @@ def test_dat_file_with_dashes_as_minus_signs(airfoil, tmp_path):
         dat_file.write_text("airfoil\n" + points.replace("-", dash), encoding="utf-8")
         aero = nf.get_aero_from_dat_file(dat_file, alpha=ALPHA, Re=RE)
         np.testing.assert_allclose(aero["CL"], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("name", ["naca4412", "e387", "s1223", "naca0012"])
+@pytest.mark.parametrize("n_points_per_side", [10, 30, 100])
+def test_fit_matches_aerosandbox(name, n_points_per_side):
+    """With few points, the fit leaves out what these do not determine."""
+    airfoil = asb.Airfoil(name).repanel(n_points_per_side)
+    actual = nf.get_aero_from_coordinates(airfoil.coordinates, alpha=ALPHA, Re=RE)
+    expected = nf.get_aero_from_coordinates(asb.Airfoil(name).coordinates, alpha=ALPHA, Re=RE)
+    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.05)
+    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.15)
+
+
+def test_coordinates_can_have_two_rows(airfoil):
+    expected = nf.get_aero_from_coordinates(airfoil.coordinates, alpha=ALPHA, Re=RE)
+    actual = nf.get_aero_from_coordinates(airfoil.coordinates.T, alpha=ALPHA, Re=RE)
+    np.testing.assert_allclose(actual["CL"], expected["CL"], rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore:Airfoil unknown")
+def test_airfoil_without_coordinates_raises():
+    with pytest.raises(ValueError, match="unknown"):
+        nf.get_aero_from_airfoil(asb.Airfoil("unknown"), alpha=ALPHA, Re=RE)
+
+
+@pytest.mark.parametrize("shape", [(50,), (50, 3), (4, 50, 2)])
+def test_coordinates_of_wrong_shape_raise(shape):
+    with pytest.raises(ValueError, match="n_points, 2"):
+        nf.get_aero_from_coordinates(np.ones(shape), alpha=ALPHA, Re=RE)
+
+
+def test_symbolic_coordinates_raise():
+    with pytest.raises(TypeError, match="get_aero_from_kulfan_parameters"):
+        nf.get_aero_from_coordinates(ca.MX.sym("coordinates", 50, 2), alpha=ALPHA, Re=RE)

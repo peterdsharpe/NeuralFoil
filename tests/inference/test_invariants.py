@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
-from neuralfoil import _backend_numpy, _spec
+from neuralfoil import _numpy_inference, _spec
 from tests.fixtures.common import CAMBERED_KULFAN
 
 
@@ -153,7 +153,7 @@ def test_vectorized_matches_scalar_loop():
 
 def test_blocked_evaluation_matches_separate_calls():
     """Large batches are evaluated in blocks; the split must not show in the results."""
-    n_cases = 2 * _backend_numpy._BLOCK_SIZE + 1
+    n_cases = 2 * _numpy_inference._BLOCK_SIZE + 1
     alpha = np.linspace(-10, 15, n_cases)
     kwargs = dict(Re=1e6, model_size="xsmall", include_boundary_layer=True)
     batch = nf.get_aero_from_kulfan_parameters(CAMBERED_KULFAN, alpha=alpha, **kwargs)

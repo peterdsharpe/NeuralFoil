@@ -80,6 +80,7 @@ dev = [
     { include-group = "training" },
     "ipykernel>=7.3.0",
     "ipython>=9.15.0",
+    "jax>=0.4.36",
     "pytest>=7.0",
 ]
 

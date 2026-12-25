@@ -4,7 +4,7 @@ from itertools import pairwise
 
 import torch
 
-from neuralfoil import _backend_torch, _core
+from neuralfoil import _core
 
 
 def _whitener_from_covariance(covariance: torch.Tensor) -> torch.Tensor:
@@ -67,5 +67,4 @@ class Net(torch.nn.Module):
                 "mean_inputs_scaled": self.mean_inputs_scaled,
                 "input_whitener_scaled": self.input_whitener_scaled,
             },
-            backend=_backend_torch,
         )

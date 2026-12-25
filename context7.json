@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "NeuralFoil",
-  "description": "Python library for airfoil analysis and airfoil shape optimization. It predicts lift, drag, moment, transition location and boundary-layer data for any airfoil, from its name, coordinates, .dat file or Kulfan (CST) parameters. It is a neural-network alternative to XFoil that runs in NumPy, works on whole arrays of operating points, always returns an answer, and is differentiable through CasADi and AeroSandbox.",
+  "description": "Python library for airfoil analysis and airfoil shape optimization. It predicts lift, drag, moment, transition location and boundary-layer data for any airfoil, from its name, coordinates, .dat file or Kulfan (CST) parameters. It is a neural-network alternative to XFoil that runs in NumPy, works on whole arrays of operating points, always returns an answer, and is differentiable with JAX, PyTorch, CasADi and AeroSandbox.",
   "excludeFolders": [
     ".github",
     "paper",

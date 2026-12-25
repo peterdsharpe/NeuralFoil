@@ -18,7 +18,7 @@ import torch
 import torch.distributed as dist
 import tyro
 
-from neuralfoil import _backend_torch, _core, _spec
+from neuralfoil import _core, _spec
 from neuralfoil._artifact import load_model_artifact
 from training.dataset import DeviceBatches, load_arrays
 from training.export import export_checkpoint
@@ -223,7 +223,6 @@ def crosscheck_against_numpy_core(net: Net, artifact_path: Path, x: np.ndarray) 
                 "mean_inputs_scaled": net.mean_inputs_scaled.detach().cpu().double(),
                 "input_whitener_scaled": net.input_whitener_scaled.detach().cpu().double(),
             },
-            backend=_backend_torch,
         )
     return float(np.max(np.abs(y_torch.numpy() - y_numpy)))
 

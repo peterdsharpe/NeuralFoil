@@ -7,16 +7,26 @@ from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import numpy as np
 
-from neuralfoil import _backend_numpy, _core, _spec
+from neuralfoil import _core, _numpy_inference, _spec
+from neuralfoil._arrays import (
+    Array,
+    as_like,
+    asarray,
+    full_precision,
+    is_casadi,
+    join,
+    library,
+    rows,
+    stack_columns,
+)
 from neuralfoil._artifact import load_model_artifact
 from neuralfoil._compat import AeroResult, current_model_size, number_or_array
+from neuralfoil._geometry import fit_kulfan_parameters
 
 if TYPE_CHECKING:
     from aerosandbox import Airfoil, KulfanAirfoil
 else:
     Airfoil = KulfanAirfoil = Any
-
-Array = _backend_numpy.Array
 
 # Ordered from smallest to largest.
 ModelSize = Literal["xsmall", "small", "medium", "large", "xlarge"]
@@ -36,19 +46,23 @@ def _load_model(model_size: ModelSize):
 
 
 def get_aero_from_kulfan_parameters(
-    kulfan_parameters: dict[str, float | np.ndarray],
-    alpha: float | np.ndarray,
-    Re: float | np.ndarray,
+    kulfan_parameters: dict[str, float | Array],
+    alpha: float | Array,
+    Re: float | Array,
     *,
-    mach: float | np.ndarray = 0.0,
-    n_crit: float | np.ndarray = 9.0,
-    xtr_upper: float | np.ndarray = 1.0,
-    xtr_lower: float | np.ndarray = 1.0,
+    mach: float | Array = 0.0,
+    n_crit: float | Array = 9.0,
+    xtr_upper: float | Array = 1.0,
+    xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
 ) -> dict[str, Array | dict]:
     """
     Predict aerodynamic coefficients and boundary-layer properties from Kulfan parameters.
+
+    The inputs can be numbers, lists, or arrays of NumPy, JAX, PyTorch, or CasADi. NeuralFoil
+    computes in the library of the arrays, which can then differentiate and compile it, and returns
+    its arrays.
 
     Args:
         kulfan_parameters: The Kulfan (CST) parameters for the airfoil, with these keys:
@@ -122,13 +136,13 @@ def get_aero_from_kulfan_parameters(
     model = _load_model(model_size)
 
     kulfan_parameters = {
-        "upper_weights": _backend_numpy.rows(kulfan_parameters["upper_weights"]),
-        "lower_weights": _backend_numpy.rows(kulfan_parameters["lower_weights"]),
-        "leading_edge_weight": _backend_numpy.asarray(kulfan_parameters["leading_edge_weight"]),
-        "TE_thickness": _backend_numpy.asarray(kulfan_parameters["TE_thickness"]),
+        "upper_weights": rows(kulfan_parameters["upper_weights"]),
+        "lower_weights": rows(kulfan_parameters["lower_weights"]),
+        "leading_edge_weight": asarray(kulfan_parameters["leading_edge_weight"]),
+        "TE_thickness": asarray(kulfan_parameters["TE_thickness"]),
     }
     alpha, Re, mach, n_crit, xtr_upper, xtr_lower = map(
-        _backend_numpy.asarray, (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
+        asarray, (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
     )
 
     expected_weights = _spec.N_WEIGHTS_PER_SIDE
@@ -153,7 +167,7 @@ def get_aero_from_kulfan_parameters(
     )
 
     # Broadcast scalar inputs to the common vector length.
-    lengths = {_backend_numpy.length(row) for row in input_rows}
+    lengths = {max(np.shape(row), default=1) for row in input_rows}
     lengths.discard(1)
     if len(lengths) > 1:
         raise ValueError(
@@ -162,14 +176,14 @@ def get_aero_from_kulfan_parameters(
         )
     n_cases = lengths.pop() if lengths else 1
 
-    x = _backend_numpy.stack([np.ones(n_cases) * row for row in input_rows], axis=1)
-    # Symbolic inputs use the backend-independent graph; numeric inputs use its
-    # algebraically equivalent fused NumPy implementation.
+    x = stack_columns(input_rows, n_cases)
+    xp = library(x)
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     scalar_output = not include_boundary_layer
-    symbolic = _backend_numpy._is_casadi_type(x)
-    if symbolic:
-        layers = list(model.layers)
+    if xp is np:
+        y_fused = _numpy_inference.evaluate_model(x, model, scalar_output=scalar_output)
+    else:
+        layers = [(as_like(weight, x), as_like(bias, x)) for weight, bias in model.layers]
         output_flip = _spec.OUTPUT_FLIP
         if scalar_output:
             output_weight, output_bias = layers[-1]
@@ -178,35 +192,36 @@ def get_aero_from_kulfan_parameters(
                 output_bias[: _spec.N_SCALAR_OUTPUTS],
             )
             output_flip = _spec.SCALAR_OUTPUT_FLIP
-        y_fused = _core.evaluate_fused(
-            x,
-            layer_weights_and_biases=layers,
-            input_distribution=model.distribution,
-            output_flip=output_flip,
-        )
-    else:
-        y_fused = _backend_numpy.evaluate_model(x, model, scalar_output=scalar_output)
+        with full_precision(x):
+            y_fused = _core.evaluate_fused(
+                x,
+                layer_weights_and_biases=layers,
+                input_distribution=model.distribution,
+                output_flip=output_flip,
+            )
 
     results = _core.decode_outputs(
         y_fused,
-        Re,
+        as_like(Re, x),
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
     )
     # Results have the shape of the operating conditions, so scalar inputs give numbers. CasADi
     # has no zero-dimensional values.
-    is_scalar = not symbolic and all(np.ndim(row) == 0 for row in input_rows)
+    is_scalar = not is_casadi(x) and all(np.ndim(row) == 0 for row in input_rows)
     batch_shape = () if is_scalar else (n_cases,)
     tree = _spec.tree_from_key_paths(
         {
             field.key_path: number_or_array(
-                _backend_numpy.reshape(
+                xp.reshape(
                     _spec.get_key_path(results, field.key_path), (*batch_shape, *field.shape)
                 )
             )
             for field in output_fields
         }
     )
+    if xp is not np and not is_casadi(x):
+        return tree  # JAX and PyTorch can only return plain dictionaries from traced functions
     return AeroResult(
         tree,
         evaluate_in_full=partial(
@@ -251,13 +266,13 @@ def _find_airfoil(name: str) -> Airfoil:
 
 def get_aero_from_airfoil(
     airfoil: str | Airfoil | KulfanAirfoil,
-    alpha: float | np.ndarray,
-    Re: float | np.ndarray,
+    alpha: float | Array,
+    Re: float | Array,
     *,
-    mach: float | np.ndarray = 0.0,
-    n_crit: float | np.ndarray = 9.0,
-    xtr_upper: float | np.ndarray = 1.0,
-    xtr_lower: float | np.ndarray = 1.0,
+    mach: float | Array = 0.0,
+    n_crit: float | Array = 9.0,
+    xtr_upper: float | Array = 1.0,
+    xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
 ) -> dict[str, Array | dict]:
@@ -274,7 +289,7 @@ def get_aero_from_airfoil(
 
     Returns: See ``get_aero_from_kulfan_parameters()``.
     """
-    from aerosandbox import Airfoil, KulfanAirfoil
+    from aerosandbox import KulfanAirfoil
 
     if isinstance(airfoil, str):
         airfoil = _find_airfoil(airfoil)
@@ -289,55 +304,23 @@ def get_aero_from_airfoil(
     if (
         isinstance(airfoil, KulfanAirfoil)
         and (airfoil.N1, airfoil.N2) == (0.5, 1.0)
-        and len(_backend_numpy.rows(airfoil.upper_weights)) == _spec.N_WEIGHTS_PER_SIDE
-        and len(_backend_numpy.rows(airfoil.lower_weights)) == _spec.N_WEIGHTS_PER_SIDE
+        and len(rows(airfoil.upper_weights)) == _spec.N_WEIGHTS_PER_SIDE
+        and len(rows(airfoil.lower_weights)) == _spec.N_WEIGHTS_PER_SIDE
     ):
         return get_aero_from_kulfan_parameters(airfoil.kulfan_parameters, alpha, Re, **options)
-
-    if airfoil.area() < 0:  # The points start at the lower trailing edge
-        airfoil = Airfoil(name=airfoil.name, coordinates=airfoil.coordinates[::-1])
-    alpha, Re = _backend_numpy.asarray(alpha), _backend_numpy.asarray(Re)
-    normalization_outputs = airfoil.normalize(return_dict=True)
-    normalized_airfoil = normalization_outputs["airfoil"].to_kulfan_airfoil(
-        n_weights_per_side=_spec.N_WEIGHTS_PER_SIDE,
-        normalize_coordinates=False,
-    )
-    delta_alpha = normalization_outputs["rotation_angle"]
-    x_translation_LE = normalization_outputs["x_translation"]
-    y_translation_LE = normalization_outputs["y_translation"]
-    scale = normalization_outputs["scale_factor"]
-
-    # Quarter-chord point relative to (0.25, 0) of the given geometry, in chords.
-    x_translation_qc = 0.25 * _backend_numpy.cosd(delta_alpha) - scale * (x_translation_LE + 0.25)
-    y_translation_qc = 0.25 * _backend_numpy.sind(-delta_alpha) - scale * y_translation_LE
-
-    raw_aero = get_aero_from_kulfan_parameters(
-        kulfan_parameters=normalized_airfoil.kulfan_parameters,
-        alpha=alpha + delta_alpha,
-        Re=Re / scale,
-        **options,
-    )
-
-    # Move the moment reference to (0.25, 0), with the force in the axes of the given geometry.
-    cos_alpha, sin_alpha = _backend_numpy.cosd(alpha), _backend_numpy.sind(alpha)
-    normal_force = raw_aero["CL"] * cos_alpha + raw_aero["CD"] * sin_alpha
-    axial_force = raw_aero["CD"] * cos_alpha - raw_aero["CL"] * sin_alpha
-    raw_aero["CM"] = number_or_array(
-        raw_aero["CM"] - normal_force * x_translation_qc + axial_force * y_translation_qc
-    )
-
-    return raw_aero
+    # These methods explain why an airfoil has no coordinates, such as an unknown name.
+    return get_aero_from_coordinates([airfoil.x(), airfoil.y()], alpha, Re, **options)
 
 
 def get_aero_from_coordinates(
-    coordinates: np.ndarray,
-    alpha: float | np.ndarray,
-    Re: float | np.ndarray,
+    coordinates: Array,
+    alpha: float | Array,
+    Re: float | Array,
     *,
-    mach: float | np.ndarray = 0.0,
-    n_crit: float | np.ndarray = 9.0,
-    xtr_upper: float | np.ndarray = 1.0,
-    xtr_lower: float | np.ndarray = 1.0,
+    mach: float | Array = 0.0,
+    n_crit: float | Array = 9.0,
+    xtr_upper: float | Array = 1.0,
+    xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
 ) -> dict[str, Array | dict]:
@@ -354,12 +337,13 @@ def get_aero_from_coordinates(
 
     Returns: See ``get_aero_from_kulfan_parameters()``.
     """
-    from aerosandbox import Airfoil
-
-    return get_aero_from_airfoil(
-        airfoil=Airfoil(coordinates=coordinates),
-        alpha=alpha,
-        Re=Re,
+    kulfan_parameters, placement = fit_kulfan_parameters(coordinates)
+    alpha, Re, *placement = join(asarray(alpha), asarray(Re), *placement)
+    x_leading_edge, y_leading_edge, chord, incidence = placement
+    aero = get_aero_from_kulfan_parameters(
+        kulfan_parameters,
+        alpha=alpha + incidence,
+        Re=Re * chord,
         mach=mach,
         n_crit=n_crit,
         xtr_upper=xtr_upper,
@@ -368,16 +352,27 @@ def get_aero_from_coordinates(
         include_boundary_layer=include_boundary_layer,
     )
 
+    # Move the moment reference from the quarter chord to (0.25, 0), with the force in the axes of
+    # the given coordinates.
+    x_reference = 0.25 * _core.cosd(incidence) + (x_leading_edge - 0.25) / chord
+    y_reference = -0.25 * _core.sind(incidence) + y_leading_edge / chord
+    CL, CD, CM = aero["CL"], aero["CD"], aero["CM"]
+    alpha, x_reference, y_reference = (as_like(x, CL) for x in (alpha, x_reference, y_reference))
+    normal_force = CL * _core.cosd(alpha) + CD * _core.sind(alpha)
+    axial_force = CD * _core.cosd(alpha) - CL * _core.sind(alpha)
+    aero["CM"] = number_or_array(CM - normal_force * x_reference + axial_force * y_reference)
+    return aero
+
 
 def get_aero_from_dat_file(
     filename: str | Path,
-    alpha: float | np.ndarray,
-    Re: float | np.ndarray,
+    alpha: float | Array,
+    Re: float | Array,
     *,
-    mach: float | np.ndarray = 0.0,
-    n_crit: float | np.ndarray = 9.0,
-    xtr_upper: float | np.ndarray = 1.0,
-    xtr_lower: float | np.ndarray = 1.0,
+    mach: float | Array = 0.0,
+    n_crit: float | Array = 9.0,
+    xtr_upper: float | Array = 1.0,
+    xtr_lower: float | Array = 1.0,
     model_size: ModelSize = _DEFAULT_MODEL_SIZE,
     include_boundary_layer: bool = False,
 ) -> dict[str, Array | dict]:
