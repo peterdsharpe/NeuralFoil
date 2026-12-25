@@ -119,7 +119,7 @@ Most code for NeuralFoil 0.3 still runs. The old result keys and model sizes sho
 | JAX and PyTorch arrays gave NumPy results | They give arrays of the same library, in a plain dictionary with the new keys only |
 | No Mach number | `mach=0.3` |
 | Python 3.10+ | Python 3.11+ |
-| 8 model sizes, `"xxsmall"` to `"xxxlarge"` | 5 model sizes, `"xsmall"` to `"xlarge"`. `"xxsmall"`, `"xxlarge"` and `"xxxlarge"` select `"xsmall"`, `"large"` and `"xlarge"`, which are faster and more accurate. The same name is a different network, so choose again from the [table below](#speed). The default is `"large"`; it was `"xlarge"`, except for `get_aero_from_coordinates()` |
+| 8 model sizes, `"xxsmall"` to `"xxxlarge"` | 5 model sizes, `"xsmall"` to `"xlarge"`. `"xxsmall"`, `"xxlarge"` and `"xxxlarge"` select `"xsmall"`, `"large"` and `"xlarge"`, which are faster and more accurate. The same name is a different network, so choose again from the [table below](#speed). The default is `"large"`; it was `"xlarge"` |
 
 `aero["CM"]` is the moment about (0.25, 0) in the coordinates that you give. For airfoils drawn away from their usual position (leading edge at the origin, unit chord along the x-axis), NeuralFoil 0.3 ignored the angle of attack and the chord when it moved the moment to this point, so `aero["CM"]` changes for them.
 

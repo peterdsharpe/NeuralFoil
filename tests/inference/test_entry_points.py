@@ -382,10 +382,13 @@ def test_coordinates_of_wrong_shape_raise(shape):
 def test_points_that_do_not_go_around_the_airfoil_raise(airfoil):
     nose = np.argmin(airfoil.x())
     upper, lower = airfoil.coordinates[: nose + 1], airfoil.coordinates[nose:]
-    without_a_piece = np.concatenate([upper[upper[:, 0] < 0.8], lower])
+    without_a_piece = np.concatenate([upper[upper[:, 0] < 0.95], lower])
     for coordinates in (upper, np.concatenate([upper[::-1], lower]), without_a_piece):
         with pytest.raises(ValueError, match="from trailing edge to trailing edge"):
             nf.get_aero_from_coordinates(coordinates, alpha=ALPHA, Re=RE)
+
+    blunt = asb.Airfoil("s4096").add_control_surface(deflection=60, hinge_point_x=0.75)
+    nf.get_aero_from_airfoil(blunt, alpha=ALPHA, Re=RE)
 
 
 @pytest.mark.parametrize("wrap", [lambda x: x, lambda x: [x, x]], ids=["one", "list"])

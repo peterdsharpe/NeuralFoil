@@ -125,9 +125,10 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
         ((x - x_LE) * cos + (y - y_LE) * sin) / chord,
         ((y - y_LE) * cos - (x - x_LE) * sin) / chord,
     )
-    # In real airfoils, both ends are at the trailing edge, within 0.5% of the chord. Only NumPy can
-    # always look at its values.
-    if xp is np and np.any(np.abs(x[..., 0] - 1) > 0.05):
+    # The middle between both ends is now at (1, 0). The ends of a blunt trailing edge lie above each
+    # other. If one lies behind the other instead, by more than 2% of the chord, then a piece is
+    # missing. Only NumPy can always look at its values.
+    if xp is np and np.any(np.abs(x[..., 0] - 1) > np.maximum(0.01, 2 * np.abs(y[..., 0]))):
         raise ValueError(
             "The points must go around the airfoil, from trailing edge to trailing edge, but the "
             "first and the last one are far apart along the chord."
