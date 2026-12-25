@@ -352,6 +352,14 @@ def test_coordinates_of_wrong_shape_raise(shape):
         nf.get_aero_from_coordinates(np.ones(shape), alpha=ALPHA, Re=RE)
 
 
+def test_points_that_do_not_go_around_the_airfoil_raise(airfoil):
+    nose = np.argmin(airfoil.x())
+    upper, lower = airfoil.coordinates[: nose + 1], airfoil.coordinates[nose:]
+    for coordinates in (upper, np.concatenate([upper[::-1], lower])):
+        with pytest.raises(ValueError, match="from trailing edge to trailing edge"):
+            nf.get_aero_from_coordinates(coordinates, alpha=ALPHA, Re=RE)
+
+
 def test_symbolic_coordinates_raise():
     with pytest.raises(TypeError, match="get_aero_from_kulfan_parameters"):
         nf.get_aero_from_coordinates(ca.MX.sym("coordinates", 50, 2), alpha=ALPHA, Re=RE)

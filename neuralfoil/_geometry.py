@@ -122,6 +122,12 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     is_upper = as_like(np.arange(n_points), x) <= xp.where(distance < 0, nose - 1, nose)
 
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
+    # Real trailing edges are up to 0.24 chords thick. Only NumPy can always look at its values.
+    if xp is np and np.any(np.hypot(x[..., :1] - x_TE, y[..., :1] - y_TE) > chord / 4):
+        raise ValueError(
+            "The points must go around the airfoil, from trailing edge to trailing edge, but the "
+            "first and the last one are far apart."
+        )
     cos, sin = (x_TE - x_LE) / chord, (y_TE - y_LE) / chord
     x, y = (
         ((x - x_LE) * cos + (y - y_LE) * sin) / chord,
