@@ -346,7 +346,7 @@ def test_airfoil_without_coordinates_raises():
         nf.get_aero_from_airfoil(asb.Airfoil("unknown"), alpha=ALPHA, Re=RE)
 
 
-@pytest.mark.parametrize("shape", [(50,), (50, 3), (4, 50, 3)])
+@pytest.mark.parametrize("shape", [(50,), (50, 3), (4, 50, 3), (0, 2), (2, 2)])
 def test_coordinates_of_wrong_shape_raise(shape):
     with pytest.raises(ValueError, match="n_points, 2"):
         nf.get_aero_from_coordinates(np.ones(shape), alpha=ALPHA, Re=RE)
@@ -360,6 +360,8 @@ def test_points_that_do_not_go_around_the_airfoil_raise(airfoil):
             nf.get_aero_from_coordinates(coordinates, alpha=ALPHA, Re=RE)
 
 
-def test_symbolic_coordinates_raise():
+@pytest.mark.parametrize("wrap", [lambda x: x, lambda x: [x, x]], ids=["one", "list"])
+def test_symbolic_coordinates_raise(wrap):
     with pytest.raises(TypeError, match="get_aero_from_kulfan_parameters"):
-        nf.get_aero_from_coordinates(ca.MX.sym("coordinates", 50, 2), alpha=ALPHA, Re=RE)
+        coordinates = wrap(ca.MX.sym("coordinates", 50, 2))
+        nf.get_aero_from_coordinates(coordinates, alpha=ALPHA, Re=RE)

@@ -120,6 +120,9 @@ def get_aero_from_kulfan_parameters(
     Predictions far beyond that are extrapolations and can be wrong by orders of magnitude.
     "analysis_confidence" is then nearly zero, though for Mach numbers only from about 1.
 
+    Values beyond a physical limit count as the limit, so their derivatives are zero: a negative
+    trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1.
+
     Returns: The canonical nested NeuralFoil output dictionary:
 
         - "analysis_confidence": Confidence of the neural network in its prediction.
@@ -306,6 +309,7 @@ def get_aero_from_airfoil(
         airfoil: The geometry to analyze. A name can be any NACA 4-digit airfoil, such as
             "naca4412", or any airfoil in the UIUC database, such as "e387". A list of airfoils
             broadcasts like an array: with one ``alpha`` and ``Re`` for each airfoil, for example.
+            In a list, a KulfanAirfoil counts by its coordinates.
         Re: Reynolds number per unit length of the geometry's coordinates. If the chord is 1,
             this is the usual Reynolds number.
 

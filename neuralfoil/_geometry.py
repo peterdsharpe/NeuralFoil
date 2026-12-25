@@ -65,7 +65,8 @@ def fit_kulfan_parameters(
     have different numbers of points. Then, each result has the shape of the leading axes.
     """
     first = coordinates[0] if isinstance(coordinates, (list, tuple)) and coordinates else None
-    if not isinstance(first, (list, tuple, float, int, NoneType)) and first.ndim == 2:
+    is_array = not isinstance(first, (list, tuple, float, int, NoneType))
+    if is_array and (is_casadi(first) or first.ndim == 2):
         fits = join(*[_fit(points, conditions) for points in coordinates])
         fit = library(fits).stack(fits, -2)
     else:
@@ -89,10 +90,10 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
         )
     # torch.compile cannot trace all of NumPy's functions, so let the coordinates join its tensors.
     coordinates, *_ = join(coordinates, *(conditions if torch_is_compiling() else ()))
-    if coordinates.ndim < 2 or 2 not in coordinates.shape[-2:]:
+    if coordinates.ndim < 2 or min(coordinates.shape[-2:]) != 2 or max(coordinates.shape[-2:]) < 3:
         raise ValueError(
-            f"The coordinates of an airfoil must have the shape (n_points, 2), not "
-            f"{tuple(coordinates.shape)}."
+            f"The coordinates of an airfoil must have the shape (n_points, 2), with at least three "
+            f"points, not {tuple(coordinates.shape)}."
         )
     xp = library(coordinates)
     if coordinates.shape[-1] != 2:
@@ -124,7 +125,7 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
 
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
     # Real trailing edges are up to 0.24 chords thick. Only NumPy can always look at its values.
-    if xp is np and np.any(np.hypot(x[..., :1] - x_TE, y[..., :1] - y_TE) > chord / 4):
+    if xp is np and np.any(np.hypot(x[..., :1] - x_TE, y[..., :1] - y_TE) > chord / 2):
         raise ValueError(
             "The points must go around the airfoil, from trailing edge to trailing edge, but the "
             "first and the last one are far apart."
