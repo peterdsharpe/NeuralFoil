@@ -116,7 +116,13 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     # A nose that turns by over 120 degrees in one point is a corner, and that point is its tip.
     cosine_of_turn = before[0] * after[0] + before[1] * after[1]
     distance = distance * xp.clip(2 + 2 * cosine_of_turn, 0, 1) ** 2
-    x_LE, y_LE, _ = farthest + distance * (before * b + after * a - distance * bend) / (a + b)
+    # The parabolas are wrong if the nose is rounder on one side, and the farthest point can be the
+    # leading edge itself. So fit with both, in a new first axis, to choose between them at the end.
+    distance = xp.stack([0 * distance, distance])
+    x_LE, y_LE = (
+        farthest[i] + distance * (before[i] * b + after[i] * a - distance * bend[i]) / (a + b)
+        for i in (0, 1)
+    )
     is_upper = index <= xp.where(distance < 0, nose - 1, nose)
 
     chord = xp.sqrt((x_TE - x_LE) ** 2 + (y_TE - y_LE) ** 2)
@@ -150,10 +156,24 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
         A, y = columns[..., :n_points, :], y[..., None] / math.sqrt(n_points)
         projection = A.mT @ y
         projection = projection + A.mT @ (y - A @ projection)  # Undoes the effect of small weights
+        errors = (y - A @ projection)[..., 0]
         weights = (transform @ projection)[..., 0]
         # The best fit with a closed trailing edge, if its thickness would be negative.
         thickening = (transform @ transform[..., -1:, :].mT)[..., 0]
         weights = weights - thickening * xp.clip(weights[..., -1:], None, 0) / thickening[..., -1:]
 
-    placement = Placement(x_LE, y_LE, chord, -xp.arctan2(sin, cos) * (180 / math.pi))
-    return xp.concatenate([weights, *placement], axis=-1)
+    # Go the part of the way from the farthest point (0) to the leading edge of the parabolas (1) that
+    # leaves the smallest errors. Real airfoils also have errors for other reasons, so this part stays
+    # near 1 (standard deviation 0.02) unless the errors clearly say otherwise. That takes more than 21
+    # points: the farthest point always fits fewer, since both chord ends tell nothing about the rest.
+    change = errors[1] - errors[0]
+    slope = xp.sum(errors[1] * change, -1)[..., None]
+    curvature = xp.sum(change**2, -1)[..., None] + 1e-20
+    smallest = xp.sum(errors[1] ** 2, -1)[..., None] - slope**2 / curvature
+    spare = max(n_points - 21, 0)
+    cut = slope * spare / (curvature * spare + smallest / 0.02**2 + 1e-20)
+    part = 1 - xp.clip(cut, 0, 1)
+    fits = xp.concatenate([weights, x_LE, y_LE, chord, cos, sin], axis=-1)
+    fit = fits[0] + part * (fits[1] - fits[0])
+    incidence = -xp.arctan2(fit[..., -1:], fit[..., -2:-1]) * (180 / math.pi)
+    return xp.concatenate([fit[..., :-2], incidence], axis=-1)

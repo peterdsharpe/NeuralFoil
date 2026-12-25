@@ -232,13 +232,28 @@ def test_every_entry_point_passes_on_every_condition(airfoil, tmp_path):
 
 @pytest.mark.parametrize("start", [0, 10, 20, 30])
 def test_leading_edge_can_lie_between_two_points(start):
-    """Points at other places of the same shape must give about the same result."""
+    """Points at other places of the same shape must give about the same leading edge."""
     shape = asb.KulfanAirfoil("e387").to_airfoil(n_coordinates_per_side=1000).coordinates
     points = np.unique([0, *range(start, len(shape), 40), len(shape) - 1])
-    expected = nf.get_aero_from_coordinates(shape, alpha=ALPHA, Re=1e6)
-    actual = nf.get_aero_from_coordinates(shape[points], alpha=ALPHA, Re=1e6)
-    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.005)
-    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.05)
+    (_, expected), (_, actual) = fit_kulfan_parameters(shape), fit_kulfan_parameters(shape[points])
+    np.testing.assert_allclose(actual[:3], expected[:3], atol=2e-3)
+    np.testing.assert_allclose(actual.incidence, expected.incidence, atol=0.1)
+
+
+@pytest.mark.parametrize("n_points_per_side", [20, 200])
+def test_points_from_kulfan_parameters_give_them_back(n_points_per_side):
+    """The leading edge is one of these points, with a nose that is much rounder above than below."""
+    expected = {
+        "upper_weights": np.linspace(0.3, 0.2, 8),
+        "lower_weights": np.linspace(-0.1, 0.05, 8),
+        "leading_edge_weight": 0.1,
+        "TE_thickness": 0.002,
+    }
+    airfoil = asb.KulfanAirfoil(**expected).to_airfoil(n_points_per_side)
+    actual, placement = fit_kulfan_parameters(airfoil.coordinates)
+    for key, value in expected.items():
+        np.testing.assert_allclose(np.asarray(actual[key], dtype=float), value, atol=1e-3)
+    np.testing.assert_allclose(placement, [0, 0, 1, 0], atol=1e-5)
 
 
 @pytest.mark.parametrize("name", ["clarky", "e387", "naca4412"])
@@ -248,11 +263,15 @@ def test_few_points_that_crowd_at_the_nose(name):
     x = np.linspace(0, 1, 10) ** 2
     sides = airfoil.upper_coordinates()[::-1], airfoil.lower_coordinates()
     upper, lower = (np.stack([x, np.interp(x, *side.T)], axis=1) for side in sides)
-    coordinates = np.concatenate([upper[::-1], lower[1:]])
-    actual = nf.get_aero_from_coordinates(coordinates, alpha=4, Re=1e6)
-    expected = nf.get_aero_from_airfoil(airfoil, alpha=4, Re=1e6)
-    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.1)
-    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.2)
+    few_points = np.concatenate([upper[::-1], lower[1:]])
+
+    def fitted_shape(coordinates):
+        parameters, _ = fit_kulfan_parameters(coordinates)
+        fitted = asb.KulfanAirfoil(name, **{key: np.array(x) for key, x in parameters.items()})
+        return fitted.local_camber(), fitted.local_thickness()
+
+    expected = fitted_shape(airfoil.coordinates)
+    np.testing.assert_allclose(fitted_shape(few_points), expected, atol=0.015)
 
 
 @pytest.mark.parametrize("n_lower_points", [1, 4, 19])
