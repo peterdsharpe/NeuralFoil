@@ -58,8 +58,8 @@ jobs:
         run: |
           .venv/bin/pytest tests/inference
 
-  # AeroSandbox's own tests, with this NeuralFoil. `publish` does not need them, because new networks can
-  # move results past the tolerances of these tests.
+  # AeroSandbox's own tests, with this NeuralFoil. They can fail without a fault here, because new
+  # networks can move results past the tolerances of these tests.
   aerosandbox-tests:
     runs-on: ubuntu-latest
 
@@ -120,26 +120,3 @@ jobs:
         run: |
           uvx ruff@0.15.20 check .
           uvx ruff@0.15.20 format --check .
-
-  publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [inference-tests, dependency-tests, training-tests, integration-tests, lint]
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v5
-      - name: Install uv
-        uses: astral-sh/setup-uv@v7
-      - name: Build and publish
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
-        # PyPI refuses changed files for a version that it has, so stop if both files are there already.
-        run: |
-          version=$(uv version --short)
-          files=$(curl --silent "https://pypi.org/pypi/neuralfoil/$version/json" | jq '.urls | length')
-          if [ "$files" = 2 ]; then
-            echo "NeuralFoil $version is already on PyPI."
-            exit
-          fi
-          uv build
-          uv publish --check-url https://pypi.org/simple/

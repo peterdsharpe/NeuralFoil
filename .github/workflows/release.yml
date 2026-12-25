@@ -1,0 +1,79 @@
+# To release a version:
+# 1. Commit "Release X.Y.Z" to `main`: set the version in `pyproject.toml`, and run `uv lock`.
+# 2. When the tests of this commit have passed, publish a release on GitHub, with the new tag `vX.Y.Z`:
+#    https://github.com/peterdsharpe/NeuralFoil/releases/new
+#
+# This workflow then puts it on PyPI, which trusts it, so there is no password or token:
+# https://docs.pypi.org/trusted-publishers/
+
+name: Release
+
+on:
+  release:
+    types: [ published ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Check that the tag has the version of pyproject.toml
+        run: |
+          version="v$(uv version --short)"
+          [ "$GITHUB_REF_NAME" = "$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but pyproject.toml says $version."; exit 1; }
+      - run: uv build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  # What users get: the built package, with the oldest and the newest dependencies
+  test:
+    name: Test with ${{ matrix.versions }} dependencies
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { versions: oldest, python-version: '3.11', resolution: lowest-direct }
+          - { versions: newest, python-version: '3.14', resolution: highest }
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - run: |
+          rm -r neuralfoil  # Otherwise, the tests would import this folder, not the built package
+          uv venv --python ${{ matrix.python-version }}
+          # Together with the built package, uv would install the newest dependencies in both cases
+          uv pip install --resolution ${{ matrix.resolution }} -r pyproject.toml --extra test casadi
+          uv pip install --no-deps dist/*.whl
+          .venv/bin/pytest tests/inference
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/NeuralFoil/
+    permissions:
+      id-token: write  # This is how PyPI recognizes the workflow
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
