@@ -22,7 +22,7 @@ plt.rcParams.update({
 })
 ```
 
-**Use the default size, `"large"`.** On average, its drag differs by 1.1% from XFoil's for the same smoothed shape, and one case takes a few milliseconds or less. There are three reasons to change it:
+**Use the default size, `"large"`.** On average, its drag differs by 1.1% from XFoil's for the same smoothed shape, and one case takes a millisecond or less on a fast computer. There are three reasons to change it:
 
 | You want to | Use |
 |---|---|
@@ -121,7 +121,7 @@ These times are from the README as well. They were measured on eight cores of on
 | xlarge | 1.09 ms | 2.99 s |
 | XFoil | 33 ms | 55 min |
 
-For the default, this is about 90 times faster than XFoil for one case, and more than 2,000 times faster for a large batch. If you give a name or coordinates, the fit adds one or two milliseconds to each call, but only once for a whole array of angles.
+For the default, this is about 90 times faster than XFoil for one case, and more than 2,000 times faster for a large batch. If you give a name or coordinates, the fit adds about half a millisecond to each call on a fast computer, but only once for a whole array of angles.
 
 **Your computer will give other times.** One with few cores, or a busy one, can need more than ten times as long as the server in the table. This cell shows the best of several tries on the computer that built this page:
 
