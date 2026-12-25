@@ -121,6 +121,22 @@ def test_gradient_for_coordinates(library, output, order):
     np.testing.assert_allclose(np.sum(gradient * bump), difference / 2e-6, rtol=1e-4)
 
 
+def test_several_airfoils_at_once(library):
+    """A batch of airfoils, each with its own angle, or all of them at each angle of a column."""
+    names = ("naca2412", "e387", "s1223")
+    airfoils = np.stack([asb.Airfoil(name).repanel(50).coordinates for name in names])
+    alpha, options = np.array([-2.0, 3.0, 8.0]), {"Re": 1e6, "include_boundary_layer": True}
+    table = nf.get_aero_from_coordinates(library.array(airfoils), alpha=alpha[:, None], **options)
+    actual = nf.get_aero_from_coordinates(library.array(airfoils), alpha=alpha, **options)
+    for i, airfoil in enumerate(airfoils):
+        expected = nf.get_aero_from_coordinates(airfoil, alpha=alpha, **options)
+        for in_table, x, reference in zip(
+            _leaves(table), _leaves(actual), _leaves(expected), strict=True
+        ):
+            np.testing.assert_allclose(np.asarray(in_table)[:, i], reference, rtol=1e-9)
+            np.testing.assert_allclose(np.asarray(x)[i], reference[i], rtol=1e-9)
+
+
 def test_vmap_over_airfoils(library):
     airfoils = [asb.Airfoil(name).repanel(50).coordinates for name in ("naca2412", "e387", "s1223")]
 
