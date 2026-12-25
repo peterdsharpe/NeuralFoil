@@ -208,7 +208,7 @@ def crosscheck_against_numpy_core(net: Net, artifact_path: Path, x: np.ndarray) 
         (weight.astype(np.float64), bias.astype(np.float64)) for weight, bias in artifact.layers
     ]
     numpy_distribution = {
-        key: value.astype(np.float64) for key, value in artifact.distribution.items()
+        key: np.asarray(value, np.float64) for key, value in artifact.distribution.items()
     }
     y_numpy = _core.evaluate_fused(x.astype(np.float64), numpy_layers, numpy_distribution)
 

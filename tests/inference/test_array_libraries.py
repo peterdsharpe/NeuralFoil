@@ -150,6 +150,12 @@ def test_lists_integers_and_shapes(library):
     with pytest.raises(ValueError, match="one-dimensional"):
         CL(library.array(np.ones((2, 3))))
 
+    # NumPy arrays whose memory PyTorch cannot read: reversed ones, and those of another machine
+    Re = library.array(1e6)
+    for alpha in (np.array([3.0, 2.0, 1.0])[::-1], np.array([1.0, 2.0, 3.0], dtype=">f8")):
+        actual = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=Re)["CL"]
+        np.testing.assert_allclose(actual, in_list, rtol=1e-12)
+
     points = [[library.array(x), library.array(y)] for x, y in COORDINATES]
     actual = nf.get_aero_from_coordinates(points, alpha=3.0, Re=1e6)["CL"]
     expected = nf.get_aero_from_coordinates(COORDINATES, alpha=3.0, Re=1e6)["CL"]
@@ -167,6 +173,43 @@ def test_jax_traces_the_whole_result():
     expected = nf.get_aero_from_coordinates(COORDINATES, **options)
     for x, reference in zip(_leaves(function(COORDINATES)), _leaves(expected), strict=True):
         np.testing.assert_allclose(x, reference, rtol=1e-9)
+
+
+def test_torch_compile_makes_one_graph():
+    """``fullgraph=True`` raises an error if any part cannot be traced."""
+    torch = Torch().torch
+    weights, alpha = KULFAN_PARAMETERS["upper_weights"], torch.tensor([1.0, 3.0]).double()
+    airfoil, kulfan_airfoil = asb.Airfoil("e387"), asb.KulfanAirfoil("e387")
+    options = {"Re": 1e6, "mach": 0.2}
+    functions = {
+        "NumPy weights": lambda x: nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS, alpha=x, **options
+        ),
+        "tensor weights": lambda x: nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS | {"upper_weights": torch.as_tensor(weights) * x[0]},
+            alpha=x,
+            **options,
+        ),
+        "name": lambda x: nf.get_aero_from_airfoil("naca4412", alpha=x, **options),
+        "Airfoil": lambda x: nf.get_aero_from_airfoil(airfoil, alpha=x, **options),
+        "KulfanAirfoil": lambda x: nf.get_aero_from_airfoil(kulfan_airfoil, alpha=x, **options),
+        "tensor coordinates": lambda x: nf.get_aero_from_coordinates(
+            torch.as_tensor(COORDINATES) * x[0], alpha=x, **options
+        ),
+    }
+    for function in functions.values():
+        compiled = torch.compile(function, fullgraph=True, backend="eager")
+        torch.testing.assert_close(compiled(alpha)["CM"], function(alpha)["CM"])
+
+    # NumPy coordinates are inputs, not constants: other ones must give other results.
+    def function(x, coordinates):
+        return nf.get_aero_from_coordinates(coordinates, alpha=x, **options)["CL"]
+
+    compiled = torch.compile(function, fullgraph=True, backend="eager")
+    for thickness in (1.0, 0.5):
+        coordinates = COORDINATES * [1.0, thickness]
+        actual, expected = compiled(alpha, coordinates), function(alpha, coordinates)
+        torch.testing.assert_close(actual, expected)
 
 
 def test_torch_mixed_precision_changes_nothing():

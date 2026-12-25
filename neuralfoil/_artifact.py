@@ -13,12 +13,12 @@ ARTIFACT_FORMAT_VERSION = 1
 _METADATA_KEYS = {"format_version", "theta_denominator_floor"}
 
 
-@dataclass(frozen=True)
+@dataclass  # Not frozen: some versions of PyTorch cannot compile code with a frozen constant
 class ModelArtifact:
     """A validated release artifact plus its cached NumPy parameters."""
 
     layers: tuple[tuple[np.ndarray, np.ndarray], ...]
-    distribution: dict[str, np.ndarray]
+    distribution: dict[str, np.ndarray | float]
     theta_denominator_floor: float
     folded_layers: tuple[tuple[np.ndarray, np.ndarray], ...]
     paired_input: tuple[np.ndarray, np.ndarray]
@@ -28,7 +28,7 @@ class ModelArtifact:
 
 def _add_fused_confidence_distribution(
     distribution: dict[str, np.ndarray],
-) -> dict[str, np.ndarray]:
+) -> dict[str, np.ndarray | float]:
     """Precompute the symmetry-averaged confidence distance."""
     mean = distribution["mean_inputs_scaled"].astype(np.float64, copy=False)
     whitener = distribution["input_whitener_scaled"].astype(np.float64, copy=False)
@@ -45,7 +45,7 @@ def _add_fused_confidence_distribution(
         **distribution,
         "confidence_mean_inputs_scaled": fused_mean,
         "confidence_input_whitener_scaled": R,
-        "confidence_distance_offset": np.asarray(offset),
+        "confidence_distance_offset": float(offset),
     }
 
 
@@ -53,7 +53,7 @@ def _read_artifact(
     path: Path,
 ) -> tuple[
     list[tuple[np.ndarray, np.ndarray]],
-    dict[str, np.ndarray],
+    dict[str, np.ndarray | float],
     dict[str, np.ndarray],
 ]:
     with np.load(path, allow_pickle=False) as artifact:

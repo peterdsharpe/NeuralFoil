@@ -20,12 +20,38 @@ Array: TypeAlias = Any
 
 
 def is_casadi(value: Any) -> bool:
-    return type(value).__module__.startswith("casadi")
+    casadi = sys.modules.get("casadi")
+    return casadi is not None and isinstance(value, (casadi.MX, casadi.SX, casadi.DM))
 
 
 def is_torch(value: Any) -> bool:
     torch = sys.modules.get("torch")
     return torch is not None and isinstance(value, torch.Tensor)
+
+
+def torch_is_compiling() -> bool:
+    """Whether torch.compile is tracing this code. It cannot trace all of NumPy."""
+    torch = sys.modules.get("torch")
+    return torch is not None and torch.compiler.is_compiling()
+
+
+def _first_foreign(value: Any) -> Array | None:
+    """Return the first array of another library than NumPy in a value or its items."""
+    if isinstance(value, (float, int, np.generic)):
+        return None
+    if isinstance(value, (list, tuple, np.ndarray)):
+        if isinstance(value, np.ndarray):
+            if torch_is_compiling() or value.dtype != object:
+                return None
+            value = value.flat
+        for item in value:
+            array = _first_foreign(item)
+            if array is not None:
+                return array
+        return None
+    if is_torch(value) or is_casadi(value) or hasattr(value, "__array_namespace__"):
+        return value
+    return None
 
 
 def library(value: Any) -> ModuleType:
@@ -34,22 +60,16 @@ def library(value: Any) -> ModuleType:
 
     In a mixture, the library that is not NumPy decides, because NumPy's values can join it.
     """
-    if isinstance(value, (float, int, np.generic)):
+    array = _first_foreign(value)
+    if array is None:
         return np
-    if isinstance(value, np.ndarray) and value.dtype != object:
-        return np
-    if isinstance(value, (list, tuple, np.ndarray)):
-        items = value.flat if isinstance(value, np.ndarray) else value
-        return next((xp for xp in map(library, items) if xp is not np), np)
-    if is_torch(value):
+    if is_torch(array):
         return sys.modules["torch"]
-    if is_casadi(value):
+    if is_casadi(array):
         import aerosandbox.numpy
 
         return aerosandbox.numpy
-    if hasattr(value, "__array_namespace__"):  # The Python array API standard, which JAX follows
-        return value.__array_namespace__()
-    return np
+    return array.__array_namespace__()  # The Python array API standard, which JAX follows
 
 
 def as_like(x: Array, like: Array) -> Array:
@@ -67,38 +87,43 @@ def full_precision(x: Array) -> AbstractContextManager:
     return nullcontext()
 
 
-def join(*values: Array) -> list[Array]:
-    """Give NumPy's values the library, type, and device of the first value that is not NumPy's."""
-    like = next((value for value in values if library(value) is not np), None)
-    return [as_like(value, like) if library(value) is np else value for value in values]
-
-
-def to_array(x: Any) -> Array:
-    """
-    Convert numbers, lists, or an array to an array of their own library.
-
-    Other libraries than NumPy get at least single precision, for integers as well.
-    """
+def _at_least_single(x: Array) -> Array:
+    """Convert integers to floating-point numbers, and half precision to single precision."""
     xp = library(x)
-    if xp is np:
-        return np.array(x)  # A copy: old result keys can need the inputs again later
-    if isinstance(x, (list, tuple, np.ndarray)):
-        return xp.stack(join(*map(to_array, x)))
-    dtype = xp.promote_types(xp.result_type(x, 1.0), xp.float32)
+    x = x if "float" in str(x.dtype) else 1.0 * x
+    dtype = xp.promote_types(x.dtype, xp.float32)
     return x.to(dtype) if is_torch(x) else xp.asarray(x, dtype=dtype)
 
 
+def join(*values: Any) -> list[Array]:
+    """
+    Convert numbers, lists, and arrays to arrays of one library.
+
+    NumPy's values take the library, precision, and device of the first value that is not NumPy's.
+    Only CasADi's symbols can stay next to NumPy's arrays.
+    """
+    like = _first_foreign(values)
+    if like is None or is_casadi(like):
+        return [
+            # Copies: old result keys can need the inputs again later
+            np.array(value) if _first_foreign(value) is None else _casadi_column(value)
+            for value in values
+        ]
+    like = _at_least_single(like)
+
+    def convert(value: Any) -> Array:
+        if _first_foreign(value) is None:
+            if not torch_is_compiling():  # PyTorch cannot read all arrays, such as reversed ones
+                value = 1.0 * np.array(value)
+            return as_like(value, like)
+        if isinstance(value, (list, tuple, np.ndarray)):
+            return library(like).stack([convert(item) for item in value])
+        return _at_least_single(value)
+
+    return [convert(value) for value in values]
+
+
 _SHAPE_ERROR = "Each input must be a scalar or one-dimensional, with one value per case."
-
-
-def asarray(x: Any) -> Array:
-    """Convert a scalar or one value per case to an array, or to a CasADi column."""
-    if library(x).__name__ == "aerosandbox.numpy":
-        return _casadi_column(x)
-    x = to_array(x)
-    if x.ndim > 1:
-        raise ValueError(_SHAPE_ERROR)
-    return x
 
 
 def _casadi_column(x: Any) -> Array:
@@ -117,12 +142,20 @@ def _casadi_column(x: Any) -> Array:
     return np.squeeze(x.full()) if isinstance(x, casadi.DM) else x  # DM has numbers, not symbols
 
 
-def rows(x: Any) -> tuple[Array, ...]:
+def rows(x: Any) -> tuple[Any, ...]:
     """Split the leading axis. Indexing a CasADi matrix with ``x[i]`` is linear, not by row."""
     if is_casadi(x):
         x = x.T if x.shape[0] == 1 else x  # CasADi vectors can also be rows
-        return tuple(asarray(x[i, :]) for i in range(x.shape[0]))
-    return tuple(map(asarray, x))
+        return tuple(x[i, :] for i in range(x.shape[0]))
+    return tuple(x)
+
+
+def join_columns(*values: Any) -> list[Array]:
+    """Convert scalars, or one value per case, to arrays of one library."""
+    columns = join(*values)
+    if any([not is_casadi(column) and column.ndim > 1 for column in columns]):
+        raise ValueError(_SHAPE_ERROR)
+    return columns
 
 
 def stack_columns(columns: Sequence[Array], n_cases: int) -> Array:
@@ -130,7 +163,7 @@ def stack_columns(columns: Sequence[Array], n_cases: int) -> Array:
     xp = library(columns)
     if xp is np or xp.__name__ == "aerosandbox.numpy":  # CasADi has no `broadcast_to`
         return xp.stack([np.ones(n_cases) * column for column in columns], axis=1)
-    return xp.stack([xp.broadcast_to(column, (n_cases,)) for column in join(*columns)], axis=1)
+    return xp.stack([xp.broadcast_to(column, (n_cases,)) for column in columns], axis=1)
 
 
 def feature_slice(x: Array, start: int, stop: int | None = None) -> Array:

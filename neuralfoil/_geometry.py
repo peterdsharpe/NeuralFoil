@@ -5,7 +5,7 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
-from neuralfoil._arrays import Array, as_like, full_precision, is_casadi, library, to_array
+from neuralfoil._arrays import Array, as_like, full_precision, is_casadi, join, library
 from neuralfoil._spec import N_WEIGHTS_PER_SIDE
 
 
@@ -25,7 +25,7 @@ def fit_kulfan_parameters(coordinates: Any) -> tuple[dict[str, Array], Placement
             "CasADi cannot search symbolic coordinates for the leading edge: use "
             "get_aero_from_kulfan_parameters()."
         )
-    coordinates = to_array(coordinates)
+    coordinates = join(coordinates)[0]
     if coordinates.ndim != 2 or 2 not in coordinates.shape:
         raise ValueError(
             f"The coordinates of an airfoil must have the shape (n_points, 2), not "

@@ -159,7 +159,7 @@ def _with_confidence_correction(
                 mean=input_distribution["confidence_mean_inputs_scaled"],
                 whitener=input_distribution["confidence_input_whitener_scaled"],
             )
-            + float(input_distribution["confidence_distance_offset"])
+            + input_distribution["confidence_distance_offset"]
         ) / (2 * _spec.N_INPUTS)
     else:
         correction = (

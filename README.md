@@ -199,7 +199,7 @@ coordinates = asb.Airfoil("naca4412").coordinates
 CD, (dCD_dalpha, dCD_dcoordinates) = jax.value_and_grad(drag, argnums=(0, 1))(5.0, coordinates)
 ```
 
-This works for all numeric inputs, also inside `jax.jit`, and `jax.vmap` evaluates many airfoils at once. (JAX uses single precision unless you turn on `jax_enable_x64`.) PyTorch tensors work in the same way, also on a GPU. The outputs are arrays of the same library. With NumPy alone, you can use the complex-step method for all inputs except coordinates.
+This works for all numeric inputs, also inside `jax.jit`, and `jax.vmap` evaluates many airfoils at once. (JAX uses single precision unless you turn on `jax_enable_x64`.) PyTorch tensors work in the same way, also on a GPU and in `torch.compile`. The outputs are arrays of the same library. With NumPy alone, you can use the complex-step method for all inputs except coordinates.
 
 AeroSandbox's optimization problems use CasADi, and get these derivatives automatically. To use CasADi yourself, pass symbols for the operating conditions or the Kulfan shape parameters (coordinates can't be symbols), then differentiate the outputs:
 

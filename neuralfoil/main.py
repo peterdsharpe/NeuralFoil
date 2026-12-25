@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from functools import cache, partial
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
@@ -11,15 +11,16 @@ from neuralfoil import _core, _numpy_inference, _spec
 from neuralfoil._arrays import (
     Array,
     as_like,
-    asarray,
     full_precision,
     is_casadi,
     join,
+    join_columns,
     library,
     rows,
     stack_columns,
+    torch_is_compiling,
 )
-from neuralfoil._artifact import load_model_artifact
+from neuralfoil._artifact import ModelArtifact, load_model_artifact
 from neuralfoil._compat import AeroResult, current_model_size, number_or_array
 from neuralfoil._geometry import fit_kulfan_parameters
 
@@ -39,10 +40,14 @@ _MODEL_DIR = Path(__file__).parent / "models"
 bl_x_points = _spec.BL_X_POINTS
 
 
-@cache
-def _load_model(model_size: ModelSize):
+_models: dict[ModelSize, ModelArtifact] = {}
+
+
+def _load_model(model_size: ModelSize) -> ModelArtifact:
     """Load one model artifact on first use, then retain it for later calls."""
-    return load_model_artifact(_MODEL_DIR / f"nn-{model_size}.npz")
+    if model_size not in _models:
+        _models[model_size] = load_model_artifact(_MODEL_DIR / f"nn-{model_size}.npz")
+    return _models[model_size]
 
 
 def get_aero_from_kulfan_parameters(
@@ -135,48 +140,52 @@ def get_aero_from_kulfan_parameters(
         raise ValueError(f"Invalid {model_size=}. Must be one of {MODEL_SIZES}.")
     model = _load_model(model_size)
 
-    kulfan_parameters = {
-        "upper_weights": rows(kulfan_parameters["upper_weights"]),
-        "lower_weights": rows(kulfan_parameters["lower_weights"]),
-        "leading_edge_weight": asarray(kulfan_parameters["leading_edge_weight"]),
-        "TE_thickness": asarray(kulfan_parameters["TE_thickness"]),
-    }
-    alpha, Re, mach, n_crit, xtr_upper, xtr_lower = map(
-        asarray, (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
-    )
-
-    expected_weights = _spec.N_WEIGHTS_PER_SIDE
-    for key in ("upper_weights", "lower_weights"):
-        n_weights = len(kulfan_parameters[key])
-        if n_weights != expected_weights:
+    n = _spec.N_WEIGHTS_PER_SIDE
+    weights = {key: rows(kulfan_parameters[key]) for key in ("upper_weights", "lower_weights")}
+    for key, values in weights.items():
+        if len(values) != n:
             raise ValueError(
-                f"NeuralFoil's neural networks expect exactly {expected_weights} CST weights "
-                f"per side, but `kulfan_parameters[{key!r}]` has {n_weights}. If your airfoil "
-                f"is parameterized with a different CST resolution, refit it via "
-                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side={expected_weights})`."
+                f"NeuralFoil's neural networks expect exactly {n} CST weights per side, but "
+                f"`kulfan_parameters[{key!r}]` has {len(values)}. If your airfoil is parameterized "
+                f"with a different CST resolution, refit it via "
+                f"`aerosandbox.Airfoil.to_kulfan_airfoil(n_weights_per_side={n})`."
             )
-
-    input_rows: list[Array | float] = _core.encode_inputs(
-        kulfan_parameters=kulfan_parameters,
-        alpha=alpha,
-        Re=Re,
-        mach=mach,
-        n_crit=n_crit,
-        xtr_upper=xtr_upper,
-        xtr_lower=xtr_lower,
+    inputs = join_columns(
+        *weights["upper_weights"],
+        *weights["lower_weights"],
+        kulfan_parameters["leading_edge_weight"],
+        kulfan_parameters["TE_thickness"],
+        *(alpha, Re, mach, n_crit, xtr_upper, xtr_lower),
     )
+    kulfan_parameters = {
+        "upper_weights": inputs[:n],
+        "lower_weights": inputs[n : 2 * n],
+        "leading_edge_weight": inputs[2 * n],
+        "TE_thickness": inputs[2 * n + 1],
+    }
+    alpha, Re, mach, n_crit, xtr_upper, xtr_lower = inputs[2 * n + 2 :]
 
     # Broadcast scalar inputs to the common vector length.
-    lengths = {max(np.shape(row), default=1) for row in input_rows}
-    lengths.discard(1)
-    if len(lengths) > 1:
+    lengths = [x.shape[0] if x.shape else 1 for x in inputs]
+    n_cases = 0 if 0 in lengths else max(lengths)
+    if any([length not in (1, n_cases) for length in lengths]):
         raise ValueError(
             f"All neural-network inputs must share one length (or be scalar); "
-            f"got conflicting lengths {sorted(lengths)}."
+            f"got conflicting lengths {sorted(set(lengths) - {1})}."
         )
-    n_cases = lengths.pop() if lengths else 1
 
-    x = stack_columns(input_rows, n_cases)
+    x = stack_columns(
+        _core.encode_inputs(
+            kulfan_parameters=kulfan_parameters,
+            alpha=alpha,
+            Re=Re,
+            mach=mach,
+            n_crit=n_crit,
+            xtr_upper=xtr_upper,
+            xtr_lower=xtr_lower,
+        ),
+        n_cases,
+    )
     xp = library(x)
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     scalar_output = not include_boundary_layer
@@ -196,19 +205,26 @@ def get_aero_from_kulfan_parameters(
             y_fused = _core.evaluate_fused(
                 x,
                 layer_weights_and_biases=layers,
-                input_distribution=model.distribution,
+                input_distribution={  # torch.compile cannot search a constant dictionary for a key
+                    key: model.distribution[key]
+                    for key in (
+                        "confidence_mean_inputs_scaled",
+                        "confidence_input_whitener_scaled",
+                        "confidence_distance_offset",
+                    )
+                },
                 output_flip=output_flip,
             )
 
     results = _core.decode_outputs(
         y_fused,
-        as_like(Re, x),
+        Re,
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
     )
     # Results have the shape of the operating conditions, so scalar inputs give numbers. CasADi
     # has no zero-dimensional values.
-    is_scalar = not is_casadi(x) and all(np.ndim(row) == 0 for row in input_rows)
+    is_scalar = not is_casadi(x) and not any([x.shape for x in inputs])
     batch_shape = () if is_scalar else (n_cases,)
     tree = _spec.tree_from_key_paths(
         {
@@ -264,6 +280,11 @@ def _find_airfoil(name: str) -> Airfoil:
     )
 
 
+# torch.compile cannot trace reading a file, so it must take these results as constants. This is all
+# that torch.compiler.assume_constant_result() does, but without importing PyTorch.
+_load_model._dynamo_marked_constant = _find_airfoil._dynamo_marked_constant = True
+
+
 def get_aero_from_airfoil(
     airfoil: str | Airfoil | KulfanAirfoil,
     alpha: float | Array,
@@ -291,8 +312,6 @@ def get_aero_from_airfoil(
     """
     from aerosandbox import KulfanAirfoil
 
-    if isinstance(airfoil, str):
-        airfoil = _find_airfoil(airfoil)
     options = {
         "mach": mach,
         "n_crit": n_crit,
@@ -301,6 +320,8 @@ def get_aero_from_airfoil(
         "model_size": current_model_size(model_size),
         "include_boundary_layer": include_boundary_layer,
     }
+    if isinstance(airfoil, str):
+        return get_aero_from_coordinates(_find_airfoil(airfoil).coordinates, alpha, Re, **options)
     if (
         isinstance(airfoil, KulfanAirfoil)
         and (airfoil.N1, airfoil.N2) == (0.5, 1.0)
@@ -308,8 +329,8 @@ def get_aero_from_airfoil(
         and len(rows(airfoil.lower_weights)) == _spec.N_WEIGHTS_PER_SIDE
     ):
         return get_aero_from_kulfan_parameters(airfoil.kulfan_parameters, alpha, Re, **options)
-    # These methods explain why an airfoil has no coordinates, such as an unknown name.
-    return get_aero_from_coordinates([airfoil.x(), airfoil.y()], alpha, Re, **options)
+    airfoil.x()  # Explains why an airfoil has no coordinates, such as an unknown name
+    return get_aero_from_coordinates(airfoil.coordinates, alpha, Re, **options)
 
 
 def get_aero_from_coordinates(
@@ -337,8 +358,10 @@ def get_aero_from_coordinates(
 
     Returns: See ``get_aero_from_kulfan_parameters()``.
     """
+    if torch_is_compiling():  # The fit needs functions of NumPy that it cannot trace
+        coordinates, *_ = join(coordinates, alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
     kulfan_parameters, placement = fit_kulfan_parameters(coordinates)
-    alpha, Re, *placement = join(asarray(alpha), asarray(Re), *placement)
+    alpha, Re, *placement = join_columns(alpha, Re, *placement)
     x_leading_edge, y_leading_edge, chord, incidence = placement
     aero = get_aero_from_kulfan_parameters(
         kulfan_parameters,
