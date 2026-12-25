@@ -136,8 +136,8 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     # many airfoils at once, unlike a QR or singular value decomposition.
     identity = as_like(np.eye(2 * N_WEIGHTS_PER_SIDE + 2), x)
     with full_precision(x):
-        A = _shape_functions(xp.clip(x, 0, None), is_upper) / math.sqrt(n_points)
-        A = xp.nan_to_num(A)  # NaN in one airfoil must not raise an error for the others
+        # NaN, or points far behind the trailing edge, must not raise an error for other airfoils.
+        A = xp.nan_to_num(_shape_functions(xp.clip(x, 0, 1.1), is_upper)) / math.sqrt(n_points)
         ridge = xp.broadcast_to(1e-5 * identity, (*A.shape[:-2], *identity.shape))
         columns, transform = xp.concatenate([A, ridge], axis=-2), identity
         for _ in range(3):

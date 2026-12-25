@@ -148,6 +148,21 @@ def test_few_points_in_single_precision(library, n_points):
     np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=1e-2)
 
 
+def test_an_airfoil_that_cannot_be_fitted_does_not_affect_the_others(library):
+    """In particular, PyTorch raises an error if it cannot factorize one matrix of a batch."""
+    with_nan = COORDINATES.copy()
+    with_nan[5, 1] = np.nan
+    far_behind = COORDINATES.copy()
+    far_behind[0, 0] = 10
+    upper_side = COORDINATES[: len(COORDINATES) // 2 + 1]
+    upper_side = upper_side[np.linspace(0, len(upper_side) - 1, len(COORDINATES)).astype(int)]
+    airfoils = np.stack([with_nan, far_behind, upper_side, COORDINATES])
+    actual = nf.get_aero_from_coordinates(library.array(airfoils, "float32"), 3.0, 1e6)
+    expected = nf.get_aero_from_coordinates(COORDINATES, 3.0, 1e6)
+    np.testing.assert_allclose(np.asarray(actual["CL"])[-1], expected["CL"], rtol=1e-4)
+    np.testing.assert_allclose(np.asarray(actual["CD"])[-1], expected["CD"], rtol=1e-3)
+
+
 def test_vmap_over_airfoils(library):
     airfoils = [asb.Airfoil(name).repanel(50).coordinates for name in ("naca2412", "e387", "s1223")]
 
