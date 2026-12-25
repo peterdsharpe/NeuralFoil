@@ -81,7 +81,7 @@ aero = nf.get_aero_from_airfoil(  # You can use an airfoil name as an entry poin
 # aero["transition"]["upper"]
 # Each result has the shape of your inputs: a number here, an array for `alpha=np.linspace(...)`.
 # Inputs broadcast like NumPy arrays: `alpha` of shape (21, 1) and `Re` of shape (3,) give a table.
-# So does a list of airfoils: `airfoil=["naca4412", "e387"]` with `alpha=[5, 3]` gives two results.
+# A list of airfoils broadcasts, too: `airfoil=["naca4412", "e387"], alpha=[5, 3]` has two results.
 
 # Boundary-layer distributions are opt-in (they make the smaller models up to 2x slower),
 # so request them explicitly:
