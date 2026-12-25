@@ -29,6 +29,18 @@ training/training_data/shards/
 .DS_Store
 /docs/
 
+# The documentation site: website/build.py writes these
+/website/_cache/
+/website/_freeze/
+/website/_quarto/
+/website/_site/
+/website/.cache/
+/website/downloads/
+/website/tutorials/
+.quarto/
+*.quarto_ipynb
+*_files/
+
 # XFoil debris
 :*.bl
 

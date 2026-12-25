@@ -28,15 +28,14 @@ if TYPE_CHECKING:
 else:
     Airfoil = KulfanAirfoil = Any
 
-# Ordered from smallest to largest.
 ModelSize = Literal["xsmall", "small", "medium", "large", "xlarge"]
 MODEL_SIZES: tuple[ModelSize, ...] = get_args(ModelSize)
-_DEFAULT_MODEL_SIZE: ModelSize = "large"
+"""The sizes of the networks, from the fastest to the most accurate. "large" is the default."""
 
 _MODEL_DIR = Path(__file__).parent / "models"
 
-# Chordwise locations of the returned boundary-layer profiles.
 bl_x_points = _spec.BL_X_POINTS
+"""The 32 stations of the boundary layer on each side of an airfoil, as a fraction of the chord."""
 
 
 def _read_once(function: Callable) -> Callable:
@@ -68,11 +67,11 @@ def get_aero_from_kulfan_parameters(
     n_crit: float | Array = 9.0,
     xtr_upper: float | Array = 1.0,
     xtr_lower: float | Array = 1.0,
-    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    model_size: ModelSize = "large",
     include_boundary_layer: bool = False,
 ) -> dict[str, Any]:
     """
-    Predict aerodynamic coefficients and boundary-layer properties from Kulfan parameters.
+    Predict the aerodynamics of an airfoil from its Kulfan (CST) parameters.
 
     The inputs can be numbers, lists, or arrays of NumPy, JAX, PyTorch, or CasADi. NeuralFoil
     computes in the library of the arrays, which can then differentiate and compile it, and returns
@@ -81,41 +80,6 @@ def get_aero_from_kulfan_parameters(
     The inputs broadcast like NumPy arrays: ``alpha`` with shape ``(n, 1)`` and ``Re`` with shape
     ``(m,)`` give results with shape ``(n, m)``. CasADi only has scalars and vectors.
 
-    Args:
-        kulfan_parameters: The Kulfan (CST) parameters for the airfoil, with these keys:
-
-            - "upper_weights": Eight upper-surface coefficients, from leading to trailing edge.
-            - "lower_weights": Eight lower-surface coefficients, from leading to trailing edge.
-            - "leading_edge_weight": Leading-edge modification weight.
-            - "TE_thickness": Trailing-edge thickness.
-
-            For several airfoils, the values are arrays, and the weights have the shape
-            ``(8, n_airfoils)``.
-
-        alpha: Angle of attack in degrees.
-        Re: Reynolds number.
-        mach: Freestream Mach number. Subsonic Mach effects are modeled directly by
-            NeuralFoil; it was trained up to Mach 0.7.
-        n_crit: Critical amplification factor for natural turbulent transition.
-            Guidelines from the XFoil manual:
-            situation                Ncrit
-            -----------------        -----
-            sailplane                12-14
-            motorglider              11-13
-            clean wind tunnel        10-12
-            average wind tunnel        9     <=  standard "e^9 method"
-            dirty wind tunnel         4-8
-
-        xtr_upper: Forced upper-surface transition location as a fraction of chord.
-            A value of 1.0 allows fully natural transition.
-        xtr_lower: Forced lower-surface transition location as a fraction of chord.
-            A value of 1.0 allows fully natural transition.
-        model_size: A member of ``neuralfoil.MODEL_SIZES``. Larger models are slower and more
-            accurate. The default is "large".
-        include_boundary_layer: Whether to also return detailed boundary-layer fields. The
-            default, ``False``, skips the wide output projection, and leaves the other outputs
-            unchanged.
-
     The training data covers angles of attack up to about 40 degrees and Mach numbers up to 0.7.
     Predictions far beyond that are extrapolations and can be wrong by orders of magnitude.
     "analysis_confidence" is then nearly zero, though for Mach numbers only from about 1.
@@ -123,32 +87,56 @@ def get_aero_from_kulfan_parameters(
     Values beyond a physical limit count as the limit, so their derivatives are zero: a negative
     trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1.
 
-    Returns: The canonical nested NeuralFoil output dictionary:
+    Args:
+        kulfan_parameters: The shape of the airfoil, as a dictionary with these keys:
 
-        - "analysis_confidence": Confidence of the neural network in its prediction.
-        - "CL": Lift coefficient.
-        - "CD": Drag coefficient.
-        - "CM": Moment coefficient.
-        - "transition": A dictionary containing:
+            - "upper_weights": Eight weights of the upper side, from leading to trailing edge.
+            - "lower_weights": Eight weights of the lower side, from leading to trailing edge.
+            - "leading_edge_weight": Weight of the leading-edge modification.
+            - "TE_thickness": Thickness of the trailing edge, as a fraction of the chord.
 
-            - "upper": Transition location on the upper surface, as a fraction of chord (x/c).
-            - "lower": Transition location on the lower surface, as a fraction of chord (x/c).
+            For several airfoils, the values are arrays, and the weights have the shape
+            ``(8, n_airfoils)``.
+        alpha: Angle of attack, in degrees.
+        Re: Reynolds number.
+        mach: Mach number of the freestream. The networks model subsonic effects directly.
+        n_crit: Critical amplification factor for natural transition to turbulent flow. XFoil's
+            manual suggests 12 to 14 for a sailplane, 11 to 13 for a motor glider, 10 to 12 for a
+            clean wind tunnel, 9 for an average one, and 4 to 8 for a dirty one.
+        xtr_upper: Where transition is forced on the upper side, as a fraction of the chord. With
+            1.0, it is natural.
+        xtr_lower: Where transition is forced on the lower side, as a fraction of the chord. With
+            1.0, it is natural.
+        model_size: One of ``neuralfoil.MODEL_SIZES``. Larger networks are slower and more accurate.
+        include_boundary_layer: Whether to also return the boundary layer. Without it, the smaller
+            networks are up to twice as fast, and the other results are the same.
 
-        - "boundary_layer": A dictionary with "upper" and "lower" surface dictionaries.
-          Each surface contains:
+    Returns:
+        A dictionary. For a single case (numbers, and weights of shape ``(8,)``), its values are
+            numbers. Otherwise, they have the shape of the inputs, broadcast together.
 
-            - "theta": Momentum thickness at the 32 locations in ``neuralfoil.bl_x_points``,
-              in chord-normalized length units.
-            - "H": Boundary-layer kinematic shape factor at those locations.
-            - "ue_over_vinf": Ratio of edge velocity to freestream velocity at those locations.
-              As in XFoil, it is positive for flow toward the trailing edge on the upper surface,
-              and negative for flow toward the trailing edge on the lower surface. At low Mach
-              numbers, the pressure coefficient is ``1 - ue_over_vinf**2``.
+            - "analysis_confidence": How much the network trusts this result, from 0 to 1.
+            - "CL": Lift coefficient.
+            - "CD": Drag coefficient.
+            - "CM": Moment coefficient about the quarter chord, positive nose up.
+            - "transition": A dictionary with "upper" and "lower", the locations of transition on
+              both sides, as a fraction of the chord.
+            - "boundary_layer": Only with ``include_boundary_layer=True``. A dictionary with "upper"
+              and "lower", each a dictionary with the keys below. Their values have one more, last
+              dimension of 32, for the stations ``neuralfoil.bl_x_points``.
 
-        For a single case (scalars, and weights of shape ``(8,)``), the coefficients are numbers
-        and each boundary-layer leaf has shape ``(32,)``. Otherwise, the coefficients have the
-        shape of the inputs, broadcast together, and the leaves have a last dimension of 32 more.
-        The ``"boundary_layer"`` key is present only if ``include_boundary_layer=True``.
+                - "theta": Momentum thickness, as a fraction of the chord.
+                - "H": Kinematic shape factor.
+                - "ue_over_vinf": Velocity at the edge of the boundary layer, as a fraction of the
+                  freestream's. As in XFoil, flow toward the trailing edge is positive on the upper
+                  side and negative on the lower side. At low Mach numbers, the pressure coefficient
+                  is ``1 - ue_over_vinf**2``.
+
+    Examples:
+        >>> import aerosandbox as asb, neuralfoil as nf
+        >>> shape = asb.Airfoil("naca4412").to_kulfan_airfoil().kulfan_parameters
+        >>> aero = nf.get_aero_from_kulfan_parameters(shape, alpha=5, Re=1e6)
+        >>> aero["CL"], aero["CD"], aero["CM"]
     """
     model_size = current_model_size(model_size)
     if model_size not in MODEL_SIZES:
@@ -299,23 +287,38 @@ def get_aero_from_airfoil(
     n_crit: float | Array = 9.0,
     xtr_upper: float | Array = 1.0,
     xtr_lower: float | Array = 1.0,
-    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    model_size: ModelSize = "large",
     include_boundary_layer: bool = False,
 ) -> dict[str, Any]:
     """
-    Predict aerodynamics for an airfoil name, or an AeroSandbox Airfoil or KulfanAirfoil.
+    Predict the aerodynamics of an airfoil from its name, or from an AeroSandbox airfoil.
+
+    See ``get_aero_from_kulfan_parameters()`` for the arguments that are not explained here, and for
+    the range in which the results are valid.
 
     Args:
-        airfoil: The geometry to analyze. A name can be any NACA 4-digit airfoil, such as
-            "naca4412", or any airfoil in the UIUC database, such as "e387". A list of airfoils
-            broadcasts like an array: with one ``alpha`` and ``Re`` for each airfoil, for example.
-            In a list, a KulfanAirfoil counts by its coordinates.
-        Re: Reynolds number per unit length of the geometry's coordinates. If the chord is 1,
-            this is the usual Reynolds number.
+        airfoil: The name of any NACA 4-digit airfoil, such as "naca4412", or of any airfoil in the
+            UIUC database, such as "e387", or an AeroSandbox ``Airfoil`` or ``KulfanAirfoil``. A
+            list of airfoils broadcasts like an array: with one ``alpha`` and ``Re`` for each
+            airfoil, for example. In a list, a ``KulfanAirfoil`` counts by its coordinates.
+        alpha: Angle of attack, in degrees.
+        Re: Reynolds number per unit length of the airfoil's coordinates. If the chord is 1, this is
+            the usual Reynolds number.
 
-        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
+    Returns:
+        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
+        (0.25, 0) of the coordinates.
 
-    Returns: See ``get_aero_from_kulfan_parameters()``.
+    Examples:
+        One airfoil at one angle, and a table of two airfoils at three angles:
+
+        >>> import numpy as np, neuralfoil as nf
+        >>> aero = nf.get_aero_from_airfoil("naca4412", alpha=5, Re=1e6)
+        >>> aero["CL"] / aero["CD"]
+        >>> alpha = np.array([0, 5, 10])
+        >>> table = nf.get_aero_from_airfoil(["naca4412", "e387"], alpha[:, None], Re=1e6)
+        >>> table["CL"].shape
+        (3, 2)
     """
     from aerosandbox import KulfanAirfoil
 
@@ -350,23 +353,32 @@ def get_aero_from_coordinates(
     n_crit: float | Array = 9.0,
     xtr_upper: float | Array = 1.0,
     xtr_lower: float | Array = 1.0,
-    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    model_size: ModelSize = "large",
     include_boundary_layer: bool = False,
 ) -> dict[str, Any]:
     """
-    Predict aerodynamics from Selig-ordered airfoil coordinates.
+    Predict the aerodynamics of an airfoil from points on its surface.
+
+    See ``get_aero_from_kulfan_parameters()`` for the arguments that are not explained here, and for
+    the range in which the results are valid.
 
     Args:
-        coordinates: An array with shape ``(n_points, 2)``, beginning at the upper
-            trailing edge and ending at the lower trailing edge, or in the reverse order. For
-            several airfoils, an array with shape ``(n_airfoils, n_points, 2)``, or a list of arrays
-            if their numbers of points differ. They broadcast with the operating conditions.
-        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is
-            the usual Reynolds number.
+        coordinates: An array with the shape ``(n_points, 2)``. The points go around the airfoil,
+            from the upper trailing edge to the lower one, or in the reverse order. For several
+            airfoils, an array with the shape ``(n_airfoils, n_points, 2)``, or a list of arrays if
+            their numbers of points differ. They broadcast with the other inputs.
+        alpha: Angle of attack against the x-axis of the coordinates, in degrees.
+        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is the usual
+            Reynolds number.
 
-        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
+    Returns:
+        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
+        (0.25, 0) of the coordinates.
 
-    Returns: See ``get_aero_from_kulfan_parameters()``.
+    Examples:
+        >>> import numpy as np, neuralfoil as nf
+        >>> coordinates = np.loadtxt("my_airfoil.csv", delimiter=",")
+        >>> aero = nf.get_aero_from_coordinates(coordinates, alpha=5, Re=1e6)
     """
     conditions = (alpha, Re, mach, n_crit, xtr_upper, xtr_lower)
     kulfan_parameters, placement = fit_kulfan_parameters(coordinates, conditions)
@@ -405,20 +417,29 @@ def get_aero_from_dat_file(
     n_crit: float | Array = 9.0,
     xtr_upper: float | Array = 1.0,
     xtr_lower: float | Array = 1.0,
-    model_size: ModelSize = _DEFAULT_MODEL_SIZE,
+    model_size: ModelSize = "large",
     include_boundary_layer: bool = False,
 ) -> dict[str, Any]:
     """
-    Predict aerodynamics from a standard Selig ``.dat`` file.
+    Predict the aerodynamics of an airfoil from a ``.dat`` file.
+
+    See ``get_aero_from_kulfan_parameters()`` for the arguments that are not explained here, and for
+    the range in which the results are valid.
 
     Args:
-        filename: Path to the airfoil file.
-        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is
-            the usual Reynolds number.
+        filename: Path to a file with the name of the airfoil in the first line, and then the x and y
+            of one point per line, in the order that ``get_aero_from_coordinates()`` explains.
+        alpha: Angle of attack against the x-axis of the coordinates, in degrees.
+        Re: Reynolds number per unit length of the coordinates. If the chord is 1, this is the usual
+            Reynolds number.
 
-        For all other arguments, see ``get_aero_from_kulfan_parameters()``.
+    Returns:
+        The same dictionary as ``get_aero_from_kulfan_parameters()``. "CM" is about the point
+        (0.25, 0) of the coordinates.
 
-    Returns: See ``get_aero_from_kulfan_parameters()``.
+    Examples:
+        >>> import neuralfoil as nf
+        >>> aero = nf.get_aero_from_dat_file("my_airfoil.dat", alpha=5, Re=1e6)
     """
     from aerosandbox.geometry.airfoil.airfoil_families import (
         get_coordinates_from_raw_dat,
