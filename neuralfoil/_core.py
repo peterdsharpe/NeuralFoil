@@ -53,8 +53,8 @@ def _at_least_zero(x: Array) -> Array:
 
 
 def _between_zero_and_one(x: Array) -> Array:
-    x = _at_least_zero(x)
-    return library(x).where(abs(x) > 1, 1.0, x)  # `abs` for complex steps from 1
+    xp, x = library(x), _at_least_zero(x)
+    return xp.where(xp.abs(x) > 1, 1.0, x)  # `abs` for complex steps from 1
 
 
 def encode_inputs(
