@@ -219,13 +219,16 @@ def evaluate_fused(
 def decode_outputs(
     y_fused: Array,
     Re: Array | float,
+    mach: Array | float = 0.0,
     include_boundary_layer: bool = True,
     theta_denominator_floor: float = 0.0,
 ) -> dict[str, Array]:
     """
     Transform a fused latent output array into the canonical physical output tree.
 
-    ``Re`` is needed to reconstruct boundary-layer momentum thickness.
+    ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
+    confidence beyond the Mach numbers of the training data. The networks do that for the other
+    inputs, but not reliably for this one.
     """
     xp = library(y_fused)
     slices = _spec.OUTPUT_SLICES
@@ -237,8 +240,9 @@ def decode_outputs(
         field_slice = slices[key_path]
         return _arrays.feature_slice(y_fused, field_slice.start, field_slice.stop)
 
+    excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
     values: dict[_spec.KeyPath, Array] = {
-        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",))),
+        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)) - excess_mach**2),
         ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
         ("CD",): xp.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
         ("CM",): scalar(("CM",)) / _spec.CM_SCALE,

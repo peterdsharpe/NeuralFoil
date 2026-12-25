@@ -118,8 +118,7 @@ def get_aero_from_kulfan_parameters(
 
     The training data covers angles of attack up to about 40 degrees and Mach numbers up to 0.7.
     Predictions far beyond that are extrapolations and can be wrong by orders of magnitude.
-    "analysis_confidence" is then nearly zero for the angle of attack, but it does not reliably
-    flag the Mach number.
+    "analysis_confidence" is then nearly zero, though for Mach numbers only from about 1.
 
     Returns: The canonical nested NeuralFoil output dictionary:
 
@@ -221,6 +220,7 @@ def get_aero_from_kulfan_parameters(
     results = _core.decode_outputs(
         y_fused,
         Re,
+        mach,
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
     )

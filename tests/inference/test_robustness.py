@@ -69,6 +69,16 @@ def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value
     np.testing.assert_allclose(slope, (drag(inside) - drag(limit)) / (inside - limit), rtol=1e-2)
 
 
+@pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
+def test_confidence_falls_beyond_the_mach_numbers_of_the_training_data(model_size):
+    mach, alpha = np.array([0.0, 0.7, 1.5, 2.0, 3.0]), np.linspace(-4, 8, 7)[:, None]
+    aero = nf.get_aero_from_kulfan_parameters(
+        KULFAN, alpha=alpha, Re=1e6, mach=mach, model_size=model_size
+    )
+    assert np.all(aero["analysis_confidence"][:, 0] > 0.8)
+    assert np.all(aero["analysis_confidence"][:, 2:] < 0.2)
+
+
 def test_mismatched_vector_lengths_raise():
     with pytest.raises(ValueError, match="broadcast"):
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=np.linspace(0, 5, 3), Re=np.full(4, 1e6))

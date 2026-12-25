@@ -99,7 +99,7 @@ scalar predictions are identical either way.
 
 ### Valid Range
 
-NeuralFoil's training data covers angles of attack up to about ±40°, Mach numbers up to 0.7, and mostly Reynolds numbers from 10<sup>3</sup> to 10<sup>8</sup>. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly ±50°, and that of `"xlarge"` beyond roughly ±60° or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, but it does not reliably flag a Mach number outside the range. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full 360° range of angle of attack.
+NeuralFoil's training data covers angles of attack up to about ±40°, Mach numbers up to 0.7, and mostly Reynolds numbers from 10<sup>3</sup> to 10<sup>8</sup>. Outside this range NeuralFoil still returns an answer, but it can be wrong by orders of magnitude: for example, the drag that `"small"` predicts diverges beyond roughly ±50°, and that of `"xlarge"` beyond roughly ±60° or Mach 1. The `"analysis_confidence"` output is nearly zero at such angles of attack, and, with rare exceptions, from about Mach 1. [AeroSandbox's interface](#extended-features-transonics-post-stall-control-surface-deflections) to NeuralFoil covers the full 360° range of angle of attack.
 
 ### Upgrading from NeuralFoil 0.3
 
