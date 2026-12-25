@@ -241,6 +241,20 @@ def test_leading_edge_can_lie_between_two_points(start):
     np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.05)
 
 
+@pytest.mark.parametrize("name", ["clarky", "e387", "naca4412"])
+def test_few_points_that_crowd_at_the_nose(name):
+    """The gaps between the others leave some weights open, which must not let the shape oscillate."""
+    airfoil = asb.Airfoil(name).repanel(100)
+    x = np.linspace(0, 1, 10) ** 2
+    sides = airfoil.upper_coordinates()[::-1], airfoil.lower_coordinates()
+    upper, lower = (np.stack([x, np.interp(x, *side.T)], axis=1) for side in sides)
+    coordinates = np.concatenate([upper[::-1], lower[1:]])
+    actual = nf.get_aero_from_coordinates(coordinates, alpha=4, Re=1e6)
+    expected = nf.get_aero_from_airfoil(airfoil, alpha=4, Re=1e6)
+    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.1)
+    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.2)
+
+
 @pytest.mark.parametrize("n_lower_points", [1, 4, 19])
 def test_leading_edge_at_a_corner(n_lower_points):
     """A curved upper side over a flat lower side with few points, and a sharp nose at (0, 0)."""
