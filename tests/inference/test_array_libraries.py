@@ -137,6 +137,17 @@ def test_several_airfoils_at_once(library):
             np.testing.assert_allclose(np.asarray(x)[i], reference[i], rtol=1e-9)
 
 
+@pytest.mark.parametrize("n_points", [5, 9, 13, 21])
+def test_few_points_in_single_precision(library, n_points):
+    """They leave some Kulfan weights open, which must not make the equations singular."""
+    points = np.linspace(0, len(COORDINATES) - 1, n_points).round().astype(int)
+    coordinates = COORDINATES[points]
+    actual = nf.get_aero_from_coordinates(library.array(coordinates, "float32"), 3.0, 1e6)
+    expected = nf.get_aero_from_coordinates(coordinates, 3.0, 1e6)
+    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=1e-3)
+    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=1e-2)
+
+
 def test_vmap_over_airfoils(library):
     airfoils = [asb.Airfoil(name).repanel(50).coordinates for name in ("naca2412", "e387", "s1223")]
 

@@ -13,6 +13,7 @@ import pytest
 import neuralfoil as nf
 from neuralfoil import _spec
 from neuralfoil._artifact import load_model_artifact
+from neuralfoil._geometry import fit_kulfan_parameters
 from neuralfoil.main import _MODEL_DIR
 from tests.fixtures.common import CAMBERED_KULFAN
 
@@ -238,6 +239,18 @@ def test_leading_edge_can_lie_between_two_points(start):
     actual = nf.get_aero_from_coordinates(shape[points], alpha=ALPHA, Re=1e6)
     np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.005)
     np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.05)
+
+
+@pytest.mark.parametrize("n_lower_points", [1, 4, 19])
+def test_leading_edge_at_a_corner(n_lower_points):
+    """A curved upper side over a flat lower side with few points, and a sharp nose at (0, 0)."""
+    x = np.linspace(1, 0, 30)
+    upper = np.stack([x, 0.4 * x * (1 - x)], axis=1)
+    x = np.linspace(0, 1, n_lower_points + 1)[1:]
+    coordinates = np.concatenate([upper, np.stack([x, 0 * x], axis=1)])
+    _, placement = fit_kulfan_parameters(coordinates)
+    np.testing.assert_allclose(placement.x_leading_edge, 0, atol=0.01)
+    np.testing.assert_allclose(placement.incidence, 0, atol=0.15)
 
 
 def test_order_of_the_coordinates_does_not_matter():

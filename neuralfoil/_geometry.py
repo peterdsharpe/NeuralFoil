@@ -46,15 +46,6 @@ def _shape_functions(x: Array, is_upper: Array) -> Array:
     )
 
 
-# The shape functions are nearly dependent. These combinations of them are orthonormal at points with
-# cosine spacing, and nearly so at those of real airfoils, so a fit in them loses hardly any digits.
-_angles = np.linspace(0, 2 * np.pi, 401)
-_reference = _shape_functions((1 + np.cos(_angles)) / 2, _angles <= np.pi)
-_BASIS = np.linalg.inv(np.linalg.qr(_reference / math.sqrt(len(_angles)), mode="r"))
-# Only matters for few points, which leave some combinations open: prefer small Kulfan weights.
-_RIDGE = 1e-9 * _BASIS.T @ _BASIS
-
-
 def fit_kulfan_parameters(
     coordinates: Any, conditions: Sequence[Any] = ()
 ) -> tuple[dict[str, Any], Placement]:
@@ -116,10 +107,13 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     )
     steps = farthest - previous, following - farthest
     # The tiny numbers only matter for repeated points, which have a distance of zero.
-    a, b = (xp.sqrt(step[0] ** 2 + step[1] ** 2 + 1e-30) for step in steps)
+    a, b = (xp.sqrt(step[0] ** 2 + step[1] ** 2 + 1e-12 * farthest[2]) for step in steps)
     before, after = steps[0] / a, steps[1] / b
     bend = before - after
     distance = (before[2] * b + after[2] * a) / (2 * (bend[2] + 1e-30))
+    # A nose that turns by over 120 degrees in one point is a corner, and that point is its tip.
+    cosine_of_turn = before[0] * after[0] + before[1] * after[1]
+    distance = distance * xp.clip(2 + 2 * cosine_of_turn, 0, 1) ** 2
     x_LE, y_LE, _ = farthest + distance * (before * b + after * a - distance * bend) / (a + b)
     is_upper = index <= xp.where(distance < 0, nose - 1, nose)
 
@@ -136,17 +130,25 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
         ((y - y_LE) * cos - (x - x_LE) * sin) / chord,
     )
 
-    basis = as_like(_BASIS, x)
+    # Least squares. The shape functions are nearly dependent, and few points do not determine all
+    # weights, so prefer small ones a little: this adds the rows of a small multiple of the identity.
+    # Then make the columns orthonormal by repeated Cholesky factorizations, which a GPU can do for
+    # many airfoils at once, unlike a QR or singular value decomposition.
+    identity = as_like(np.eye(2 * N_WEIGHTS_PER_SIDE + 2), x)
     with full_precision(x):
-        A = _shape_functions(xp.clip(x, 0, None), is_upper) @ basis
-        normal_matrix, projection = A.mT @ A, A.mT @ y[..., None]
-        inverse = xp.linalg.inv(normal_matrix + n_points * as_like(_RIDGE, x))
-        solution = inverse @ projection
-        # Without this step, the ridge would change the results of ordinary airfoils a little.
-        solution = solution + inverse @ (projection - normal_matrix @ solution)
-        weights = (basis @ solution)[..., 0]
+        A = _shape_functions(xp.clip(x, 0, None), is_upper) / math.sqrt(n_points)
+        A = xp.nan_to_num(A)  # NaN in one airfoil must not raise an error for the others
+        ridge = xp.broadcast_to(1e-5 * identity, (*A.shape[:-2], *identity.shape))
+        columns, transform = xp.concatenate([A, ridge], axis=-2), identity
+        for _ in range(3):
+            factor = xp.linalg.cholesky(columns.mT @ columns + 1e-6 * identity)
+            columns, transform = (M @ xp.linalg.inv(factor).mT for M in (columns, transform))
+        A, y = columns[..., :n_points, :], y[..., None] / math.sqrt(n_points)
+        projection = A.mT @ y
+        projection = projection + A.mT @ (y - A @ projection)  # Undoes the effect of small weights
+        weights = (transform @ projection)[..., 0]
         # The best fit with a closed trailing edge, if its thickness would be negative.
-        thickening = inverse @ basis[-1] @ basis.T
+        thickening = (transform @ transform[..., -1:, :].mT)[..., 0]
         weights = weights - thickening * xp.clip(weights[..., -1:], None, 0) / thickening[..., -1:]
 
     placement = Placement(x_LE, y_LE, chord, -xp.arctan2(sin, cos) * (180 / math.pi))
