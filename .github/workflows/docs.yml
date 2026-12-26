@@ -21,6 +21,8 @@ permissions:
 
 env:
   publish: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+  # After a release, exactly this version (the name of the "branch" is the tag), or else the newest one
+  PACKAGE: neuralfoil${{ github.event_name == 'workflow_run' && format('=={0}', github.event.workflow_run.head_branch) || '' }}
 
 jobs:
   build:
@@ -37,9 +39,9 @@ jobs:
         with:
           version: 1.11.10
       - name: Install NeuralFoil and Great Docs
-        run: |
+        run: |  # Installers see a new version a few minutes after its release
           uv venv --python 3.13
-          uv pip install --refresh --torch-backend cpu -r website/requirements.txt
+          timeout 20m bash -c 'until uv pip install --refresh --torch-backend cpu -r website/requirements.txt "$PACKAGE"; do sleep 30; done'
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - name: Load the results of earlier runs
         if: env.publish == 'false'
@@ -50,11 +52,13 @@ jobs:
             website/_cache
           key: docs-${{ hashFiles('website/**', 'tutorials/**') }}
           restore-keys: docs-
-      - run: python website/build.py
-      - run: python website/check.py
+      - name: Build the site
+        run: |  # One page downloads data. If the server fails for a moment, the second try succeeds.
+          python website/build.py || python website/build.py
       - uses: actions/upload-pages-artifact@v4
         with:
           path: website/_site
+      - run: python website/check.py  # After the upload, so that you can look at a site with a fault
 
   publish:
     needs: build

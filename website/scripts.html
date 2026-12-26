@@ -1,0 +1,57 @@
+<script>
+/* Code and formulas that go on beyond the right edge fade out there (`.cut` in style.scss) */
+document.addEventListener("DOMContentLoaded", () => {
+  for (const box of document.querySelectorAll("main pre, .example pre, main .katex-display")) {
+    const mark = () => box.classList.toggle("cut", box.scrollWidth - box.scrollLeft - box.clientWidth > 3);
+    box.addEventListener("scroll", mark, { passive: true });
+    new ResizeObserver(mark).observe(box);
+  }
+});
+
+/* On a phone, a tap on a figure opens it alone, to zoom in */
+document.addEventListener("DOMContentLoaded", () => {
+  if (matchMedia("(pointer: coarse)").matches)
+    for (const image of document.querySelectorAll("figure img"))
+      if (!image.closest("a")) image.addEventListener("click", () => { location.href = image.src; });
+});
+
+/* Quarto's search finds only the whole query, word for word. This one finds sections with all words, in any order. */
+document.addEventListener("DOMContentLoaded", () => {
+  const SMALL_WORDS = new Set("a an and are as at be can do does for from get how i in is it my of on or that the this to use what when why with".split(" "));
+  const lower = (text) => (text || "").toLowerCase();
+
+  window.fuseSearch = async (query, fuse, options) => {
+    const all = lower(query).match(/[\p{L}\p{N}_°]+/gu) || [];
+    const useful = all.filter((word) => !SMALL_WORDS.has(word));
+    const words = useful.length ? useful : all;
+    if (!words.length) return [];
+    const anywhere = (word) => ({ $or: ["title", "section", "text"].map((key) => ({ [key]: word })) });
+    const found = fuse.search({ $and: words.map(anywhere) }, { ...options, limit: 200 });
+
+    const phrase = lower(query).trim();
+    const isName = query.includes("_"); // In the code. Then the API reference comes first, else last.
+    const points = ({ href, title, section, text }) => {
+      const inReference = href.startsWith("reference/") ? (isName ? 5 : -7) : 0;
+      const overview = href.includes("index.html") ? -7 : 0;
+      const inOnePiece = lower(`${title} ${section} ${text}`).includes(phrase) ? 6 : 0;
+      return words.reduce((sum, word) => {
+        const inHeadings = lower(title).includes(word) ? 8 : lower(section).includes(word) ? 5 : 0;
+        return sum + inHeadings + Math.min(lower(text).split(word).length - 1, 4);
+      }, inReference + overview + inOnePiece);
+    };
+    const best = found.map(({ item }) => ({ item, sum: points(item) })).sort((a, b) => b.sum - a.sum);
+    return best.slice(0, options.limit).map(({ item }) => {
+      const [page, place] = item.href.split("#");
+      const href = `${page}?q=${encodeURIComponent(query)}${place ? "#" + place : ""}`;
+      return { ...item, href, text: excerpt(phrase, words, item.text) };
+    });
+  };
+
+  /* A piece of the text around the query, or else around the first word that it has, with all words marked */
+  function excerpt(phrase, words, text) {
+    const place = [phrase, ...words].map((word) => lower(text).indexOf(word)).find((place) => place >= 0) || 0;
+    const start = text.lastIndexOf(" ", Math.max(place - 50, 0)) + 1;
+    return text.slice(start, start + 220).replace(new RegExp(words.join("|"), "gi"), "<mark class='search-match'>$&</mark>");
+  }
+});
+</script>
