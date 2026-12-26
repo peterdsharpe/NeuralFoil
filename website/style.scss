@@ -91,6 +91,32 @@ h1, h2, h3 {
   letter-spacing: -0.02em;
 }
 
+/* A link to a section: its heading lands below the bar at the top, which is higher on phones */
+html {
+  scroll-padding-top: 90px;
+
+  @media (max-width: 991.98px) { scroll-padding-top: 170px; }
+}
+
+section:target::before {
+  display: none !important;
+}
+
+/* The keys work without this button: "?" shows them */
+#gd-keyboard-btn-container {
+  display: none !important;
+}
+
+/* Outputs: no empty line at the end */
+.cell-output pre {
+  margin-bottom: 0 !important;
+}
+
+/* What goes on beyond the right edge fades out there. See scripts.html. */
+.cut {
+  mask-image: linear-gradient(to left, transparent, black 2.5rem);
+}
+
 .navbar-title {
   border: 0 !important;
 }

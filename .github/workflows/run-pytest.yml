@@ -72,9 +72,7 @@ jobs:
           uv venv --python 3.14
           uv pip install . "aerosandbox[test]"
       - name: Test with pytest
-        run: |
-          # Until AeroSandbox 4.4, this test wants both packages to find the same leading edge.
-          .venv/bin/pytest --pyargs aerosandbox -k "not test_neuralfoil_boundary_layer"
+        run: .venv/bin/pytest --pyargs aerosandbox
 
   training-tests:
     runs-on: ubuntu-latest
