@@ -14,6 +14,7 @@ from neuralfoil._arrays import (
     is_casadi,
     join,
     library,
+    numbers,
     torch_is_compiling,
 )
 from neuralfoil._spec import N_WEIGHTS_PER_SIDE
@@ -76,6 +77,7 @@ def fit_kulfan_parameters(
 
 def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     """Return the Kulfan parameters and the placement in the last axis of one array."""
+    coordinates = numbers(coordinates)
     if is_casadi(coordinates):
         raise TypeError(
             "CasADi cannot search symbolic coordinates for the leading edge: use "

@@ -24,6 +24,12 @@ def is_casadi(value: Any) -> bool:
     return casadi is not None and isinstance(value, (casadi.MX, casadi.SX, casadi.DM))
 
 
+def numbers(value: Any) -> Any:
+    """Return a CasADi DM, which holds numbers and no symbols, as a NumPy array; else the value."""
+    casadi = sys.modules.get("casadi")
+    return value.full() if casadi is not None and isinstance(value, casadi.DM) else value
+
+
 def is_torch(value: Any) -> bool:
     torch = sys.modules.get("torch")
     return torch is not None and isinstance(value, torch.Tensor)
