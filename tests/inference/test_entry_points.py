@@ -264,14 +264,16 @@ def test_few_points_that_crowd_at_the_nose(name):
     sides = airfoil.upper_coordinates()[::-1], airfoil.lower_coordinates()
     upper, lower = (np.stack([x, np.interp(x, *side.T)], axis=1) for side in sides)
     few_points = np.concatenate([upper[::-1], lower[1:]])
+    expected = _fitted_shape(airfoil.coordinates)
+    np.testing.assert_allclose(_fitted_shape(few_points), expected, atol=0.015)
 
-    def fitted_shape(coordinates):
-        parameters, _ = fit_kulfan_parameters(coordinates)
-        fitted = asb.KulfanAirfoil(name, **{key: np.array(x) for key, x in parameters.items()})
-        return fitted.local_camber(), fitted.local_thickness()
 
-    expected = fitted_shape(airfoil.coordinates)
-    np.testing.assert_allclose(fitted_shape(few_points), expected, atol=0.015)
+def _fitted_shape(coordinates):
+    """Camber and thickness of the fit. Tests compare these, since an untrained network's lift and
+    drag can differ much between fits of nearly the same shape."""
+    parameters, _ = fit_kulfan_parameters(coordinates)
+    fitted = asb.KulfanAirfoil(**{key: np.array(x) for key, x in parameters.items()})
+    return fitted.local_camber(), fitted.local_thickness()
 
 
 @pytest.mark.parametrize("n_lower_points", [1, 4, 19])
@@ -348,11 +350,9 @@ def test_dat_file_with_dashes_as_minus_signs(airfoil, tmp_path):
 @pytest.mark.parametrize("n_points_per_side", [10, 30, 100])
 def test_fit_matches_aerosandbox(name, n_points_per_side):
     """With few points, the fit leaves out what these do not determine."""
-    airfoil = asb.Airfoil(name).repanel(n_points_per_side)
-    actual = nf.get_aero_from_coordinates(airfoil.coordinates, alpha=ALPHA, Re=RE)
-    expected = nf.get_aero_from_coordinates(asb.Airfoil(name).coordinates, alpha=ALPHA, Re=RE)
-    np.testing.assert_allclose(actual["CL"], expected["CL"], atol=0.05)
-    np.testing.assert_allclose(actual["CD"], expected["CD"], rtol=0.15)
+    airfoil = asb.Airfoil(name)
+    actual = _fitted_shape(airfoil.repanel(n_points_per_side).coordinates)
+    np.testing.assert_allclose(actual, _fitted_shape(airfoil.coordinates), atol=0.015)
 
 
 def test_coordinates_can_have_two_rows(airfoil):
