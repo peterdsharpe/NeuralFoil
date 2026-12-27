@@ -12,6 +12,7 @@ Great Docs builds the site from website/great-docs.yml. This script does what it
 * It writes the network for the live airfoil on the front page, and checks its JavaScript against Python.
 * It copies the figures that the README shows, too.
 * It runs pages again if the version of NeuralFoil or AeroSandbox has changed, not only if the page has.
+* It lets links to files on GitHub lead to the version that the site shows, given by the environment variable REF.
 """
 
 import hashlib
@@ -151,6 +152,20 @@ def write_tutorials():
     (PAGES / "index.qmd").write_text(gallery)
 
 
+def pin_links(site):
+    """
+    Let links to files of this repository lead to the release or commit in REF, not to the newest files.
+
+    Else, once `main` is ahead of the release, readers would get notebooks and scripts for an unreleased NeuralFoil.
+    """
+    pattern = r"(peterdsharpe/NeuralFoil/(?:blob/|tree/)?)(?:main|HEAD)/"
+    link = rf"\g<1>{os.environ.get('REF', 'main')}/"
+    for path in site.rglob("*"):
+        if path.suffix in {".html", ".ipynb", ".json", ".md", ".txt"}:
+            text = path.read_text(encoding="utf-8")
+            path.write_text(re.sub(pattern, link, text), encoding="utf-8")
+
+
 if __name__ == "__main__":
     set_up_environment()
     copy_figures()
@@ -161,4 +176,5 @@ if __name__ == "__main__":
     command = [great_docs, "build", *sys.argv[1:]]
     # For the API reference: else Great Docs mixes the code of this repository with that of the installed package
     environment = os.environ | {"PYTHONPATH": str(REPOSITORY)}
-    sys.exit(subprocess.run(command, cwd=REPOSITORY, env=environment).returncode)
+    subprocess.run(command, cwd=REPOSITORY, env=environment, check=True)
+    pin_links(WEBSITE / "_site")
