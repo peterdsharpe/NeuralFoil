@@ -424,13 +424,14 @@ async function start(live) {
   }
 
   form.addEventListener("input", ({ target }) => {
+    const { value } = target; // Before stop(), which puts the controls back to the state
     stop();
     if (status.textContent !== HINT) say(""); // What a search found holds only where it was
     if (target.name === "airfoil") {
-      Object.assign(state, { airfoil: target.value, thickness: 100, camber: 100, shape: null, ghost: null });
+      Object.assign(state, { airfoil: value, thickness: 100, camber: 100, shape: null, ghost: null });
       setSliders();
       say(HINT);
-    } else state[target.name] = Number(target.value);
+    } else state[target.name] = Number(value);
     schedule();
   });
   // A thumb that scrolls the page over a slider moves it first: put it back
@@ -571,7 +572,8 @@ async function start(live) {
       state.shape = { ...state.shape, kulfan: step.value.kulfan };
       state.alpha = step.value.alpha - state.shape.tilt; // The angle that keeps the lift
       form.elements.alpha.value = state.alpha;
-      say(`Searching: ${saving()}% less drag so far`);
+      const saved = saving(); // Can be below zero at first
+      say(saved > 0 ? `Searching: ${saved}% less drag so far` : "Searching…");
       update(true); // The polar follows at the end
     }
     requestAnimationFrame(searchFrame);
@@ -588,8 +590,10 @@ async function start(live) {
     if (!search) return;
     const effort = `${search.calls.toLocaleString("en-US")} analyses in ${(search.ms / 1000).toFixed(1)} s`;
     const saved = saving();
-    if (how && saved < 1) Object.assign(state, state.ghost, { ghost: null, logRe: state.logRe });
-    setSliders();
+    if (how && saved < 1) {
+      Object.assign(state, state.ghost, { ghost: null, logRe: state.logRe });
+      setSliders();
+    }
     say(!how ? ""
       : saved < 1 ? (how === "done" ? `No shape with less drag nearby, after ${effort}.` : `Stopped before it found less drag, after ${effort}.`)
       : search.before.confidence < LOW_CONFIDENCE ? `A shape near yours that NeuralFoil is more confident about, after ${effort}. Dashed: yours.`
