@@ -106,7 +106,7 @@ function crossingFactor(s, x) {
     const thickness = Math.sqrt(station) * (1 - station) * shapes + (station * x[17]) / s.TE_THICKNESS_SCALE;
     if (thickness + s.CROSSING_TOLERANCE < 0) excess += (thickness + s.CROSSING_TOLERANCE) ** 2;
   }
-  return Math.exp(-excess / s.CROSSING_STANDARD_DEVIATION ** 2);
+  return 1 / (1 + excess / s.CROSSING_SCALE ** 2);
 }
 
 /** The residual network */

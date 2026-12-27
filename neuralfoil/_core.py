@@ -288,16 +288,17 @@ THICKNESS_MATRIX = _thickness_matrix()
 # Fits of thin trailing edges can dip to -0.00076 (m9, the worst of the UIUC airfoils), so crossings
 # by less than this, as a fraction of the chord, don't count.
 CROSSING_TOLERANCE = 0.001
-# How fast the confidence falls with the crossing beyond that, as a fraction of the chord
-CROSSING_STANDARD_DEVIATION = 0.002
+# The crossing beyond that at one station, as a fraction of the chord, that halves the confidence
+CROSSING_SCALE = 0.002
 
 
 def crossing_factor(x: Array) -> Array:
     """
     The factor of the confidence for the network's inputs `x`, which is below 1 where the sides of
-    the airfoil cross: exp(-(excess / standard deviation)^2), with the excess the root of the sum of
-    the squares of the local thicknesses below -`CROSSING_TOLERANCE`, plus it. It is exactly 1 for
-    every other shape.
+    the airfoil cross: 1 / (1 + (excess / `CROSSING_SCALE`)^2), with the excess the root of the sum
+    of the squares of the local thicknesses below -`CROSSING_TOLERANCE`, plus it. It is exactly 1
+    for every other shape. Its tail is heavy, so that the confidence of a deep crossing keeps a
+    slope back toward shapes that don't cross: its logarithm falls by about 2 / excess.
     """
     xp = library(x)
     tolerance = np.full(_spec.N_BL_POINTS, CROSSING_TOLERANCE)
@@ -306,7 +307,7 @@ def crossing_factor(x: Array) -> Array:
     )
     negative = xp.where(thickness < 0, thickness, 0.0)
     excess = xp.sum(negative**2, axis=1 if _arrays.is_casadi(x) else -1)
-    return xp.exp(-excess / CROSSING_STANDARD_DEVIATION**2)
+    return 1 / (1 + excess / CROSSING_SCALE**2)
 
 
 def theta_denominator(ue_over_vinf: Array, theta_denominator_floor: float) -> Array:

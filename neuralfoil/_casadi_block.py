@@ -554,9 +554,9 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         np.zeros_like(t),
     )
     excess = s.linear(squares, d.total)
-    e, sd2 = np.asarray(excess.value), _core.CROSSING_STANDARD_DEVIATION**2
-    f = np.exp(-e / sd2)
-    crossing_factor = s.elementwise(excess, f, -f / sd2, f / sd2**2, -f / sd2**3)
+    e, s2 = np.asarray(excess.value), _core.CROSSING_SCALE**2
+    f = 1 / (1 + e / s2)
+    crossing_factor = s.elementwise(excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3)
 
     Q = s.linear(s.multiply(mach_factor, crossing_factor), d.to_confidence, d.constant)
 

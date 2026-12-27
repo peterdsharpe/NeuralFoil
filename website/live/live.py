@@ -90,7 +90,7 @@ write(
         "spec": {key: value for key, value in vars(_spec).items() if isinstance(value, float)}
         | {
             key: getattr(_core, key)
-            for key in ("LIMIT_WIDTH", "CROSSING_TOLERANCE", "CROSSING_STANDARD_DEVIATION")
+            for key in ("LIMIT_WIDTH", "CROSSING_TOLERANCE", "CROSSING_SCALE")
         },
         "airfoils": airfoils,
     },

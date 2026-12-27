@@ -138,7 +138,8 @@ def test_smooth_limits():
 
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
 def test_confidence_falls_where_the_sides_cross(model_size):
-    """Also in the mirror image, which the network sees, too."""
+    """Also in the mirror image, which the network sees, too. The factor of the crossing alone is
+    0.00092 here, and the confidence of every size from 0.0004 to 0.0009."""
     mirror = CROSSING_KULFAN | {
         "upper_weights": -CROSSING_KULFAN["lower_weights"],
         "lower_weights": -CROSSING_KULFAN["upper_weights"],
@@ -148,7 +149,7 @@ def test_confidence_falls_where_the_sides_cross(model_size):
         aero = nf.get_aero_from_kulfan_parameters(
             kulfan_parameters, alpha=np.array([2.0, 3.4, 5.0]), Re=3e4, model_size=model_size
         )
-        assert np.all(aero["analysis_confidence"] < 1e-3)
+        assert np.all(aero["analysis_confidence"] < 2e-3)
 
 
 def test_crossing_factor_is_smooth():
@@ -174,6 +175,59 @@ def test_crossing_factor_is_smooth():
         _slope(factor, onset + step), _slope(factor, onset - step), atol=1e-6
     )
     assert _slope(factor, onset + 0.02) < -1
+
+
+def test_crossing_factor_keeps_its_slope():
+    """Where the sides cross by 0.5% of the chord, the logarithm of the factor still falls by about
+    2 / depth, so that a constraint on the confidence leads back to shapes that don't cross."""
+    shape = between_kulfan(0.65)
+    x = np.stack(_core.encode_inputs(shape, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+    depths = -(x @ _core.THICKNESS_MATRIX + _core.CROSSING_TOLERANCE)
+    crossing = depths > 0
+    assert 2 <= np.sum(crossing) <= 6 and 0.003 < depths.max() < 0.005
+    # A change of the upper side that deepens each crossing by its own size
+    upper = _spec.INPUT_SLICES["kulfan_parameters", "upper_weights"]
+    change = np.zeros_like(x)
+    change[upper] = np.linalg.lstsq(
+        _core.THICKNESS_MATRIX[upper, crossing].T, -np.ones(np.sum(crossing))
+    )[0]
+
+    def log_factor(depth):
+        return np.log(_core.crossing_factor(x + depth * change))
+
+    excess = np.sum(depths[crossing] ** 2)
+    expected = -2 * np.sum(depths[crossing]) / (_core.CROSSING_SCALE**2 + excess)
+    np.testing.assert_allclose(_slope(log_factor, 0.0), expected, rtol=0.1)
+    assert expected < -1 / depths.max()
+    assert _slope(lambda depth: np.exp(log_factor(depth)), 0.0) < -10  # The factor's own slope
+
+
+def test_optimization_from_a_crossing_shape():
+    """An optimization that starts where the sides cross finds a shape where they don't."""
+    start, free = between_kulfan(0.8), [2, 3, 4, 5, 6]  # It crosses by 1.5% at 8 stations
+    opti = ca.Opti()
+    weights = {}
+    for side in ("upper_weights", "lower_weights"):
+        variable = opti.variable(len(free))
+        opti.set_initial(variable, start[side][free])
+        opti.subject_to(opti.bounded(start[side][free] - 0.2, variable, start[side][free] + 0.2))
+        weights[side] = ca.vertcat(
+            *[variable[free.index(i)] if i in free else start[side][i] for i in range(8)]
+        )
+    alpha = opti.variable()
+    opti.set_initial(alpha, 3.0)
+    aero = nf.get_aero_from_kulfan_parameters(
+        start | weights, alpha=alpha, Re=1e6, model_size="xsmall"
+    )
+    opti.minimize(100 * aero["CD"])
+    opti.subject_to(aero["analysis_confidence"] >= 0.9)
+    opti.subject_to(aero["CL"] == 0.6)
+    opti.subject_to(opti.bounded(-5, alpha, 10))
+    opti.solver("ipopt", {"print_time": False}, {"print_level": 0, "sb": "yes"})
+    sol = opti.solve()
+    result = start | {side: sol.value(value) for side, value in weights.items()}
+    x = np.stack(_core.encode_inputs(result, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+    assert np.min(x @ _core.THICKNESS_MATRIX) > 0
 
 
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
