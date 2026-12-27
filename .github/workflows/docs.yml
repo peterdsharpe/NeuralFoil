@@ -23,6 +23,8 @@ env:
   publish: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
   # After a release, exactly this version (the name of the "branch" is the tag), or else the newest one
   PACKAGE: neuralfoil${{ github.event_name == 'workflow_run' && format('=={0}', github.event.workflow_run.head_branch) || '' }}
+  # Where links to files of this repository lead: to the release, or else to the commit that this run builds
+  REF: ${{ github.event.workflow_run.head_branch || github.sha }}
 
 jobs:
   build:

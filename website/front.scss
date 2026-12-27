@@ -71,6 +71,8 @@ body.quarto-dark {
   }
 
   .wind {
+    display: flex;
+    flex-direction: column;
     grid-area: wind;
     position: relative;
     border-right: 1px solid var(--line);
@@ -118,6 +120,37 @@ body.quarto-dark {
   }
 
   .airfoil { fill: currentColor; }
+  .wind .ghost { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+  .grip { opacity: 0; fill: var(--card); stroke: var(--turbulent); stroke-width: 2.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+  .grip.shown { opacity: 1; }
+
+  /* Above the picture: the search for less drag, and what it found */
+  .design {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    order: -1;
+    padding: 0.7rem 1.25rem 0;
+    font-size: 0.85rem;
+
+    p { margin: 0; }
+    .status { flex: 1 1 18rem; color: var(--muted); }
+    .status:empty { display: none; }
+
+    button {
+      margin-right: 0.5rem;
+      padding: 0.25rem 0.75rem;
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      background: none;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .optimize { background: var(--accent); color: var(--card); }
+    button:disabled { opacity: 0.4; }
+  }
   .flow { fill: none; stroke: var(--muted); stroke-opacity: 0.25; }
   .moving { stroke-opacity: 0.7; stroke-width: 1.5; stroke-dasharray: 26 130; animation: wind 2.6s linear infinite; }
   .laminar { fill: var(--laminar); stroke: var(--laminar); }
@@ -187,6 +220,7 @@ body.quarto-dark {
     .grid { stroke: var(--line); stroke-width: 1; }
     .all { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 4; }
     .sure { stroke: var(--accent); }
+    .ghost { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
     circle { fill: var(--turbulent); stroke: var(--card); stroke-width: 2; }
     .title { fill: currentColor; font-weight: 650; }
     .tick { fill: var(--muted); text-anchor: end; }
@@ -244,6 +278,7 @@ body.quarto-dark {
       border: 0;
       svg { height: clamp(210px, 48vw, 400px); }
       figcaption { position: static; padding: 0.5rem 1.25rem 0.8rem; }
+      .design { order: 0; padding-top: 0.5rem; }
     }
 
     form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
@@ -291,10 +326,10 @@ body.quarto-dark {
   color: var(--muted);
 }
 
-/* What the live airfoil shows, in three columns */
+/* What the live airfoil shows, in four columns */
 .front-page .live-notes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 0.6rem 2rem;
   max-width: 1240px;
   margin: 1rem auto 0;
