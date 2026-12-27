@@ -9,7 +9,8 @@ Great Docs builds the site from website/great-docs.yml. This script does what it
   with their results, a header, and buttons for Colab and download. It also writes the gallery there.
 * It lets all pages use the installed NeuralFoil. Great Docs would use the one in this repository, but readers have
   the one from PyPI. Only the API reference describes the code of this repository.
-* It writes the network for the live airfoil on the front page, and checks its JavaScript against Python.
+* It writes the network for the live airfoil on the front page, and checks its JavaScript and its search for less
+  drag against Python.
 * It copies the figures that the README shows, too.
 * It runs pages again if the version of NeuralFoil or AeroSandbox has changed, not only if the page has.
 * It lets links to files on GitHub lead to the version that the site shows, given by the environment variable REF.
@@ -65,7 +66,7 @@ def copy_figures():
 def write_live_airfoil():
     """Write what the live airfoil on the front page needs, and check that it agrees with the package."""
     subprocess.run([sys.executable, WEBSITE / "live/live.py"], check=True)
-    subprocess.run(["node", WEBSITE / "live/test.mjs"], check=True)
+    subprocess.run(["node", WEBSITE / "live/test.mjs", sys.executable], check=True)
 
 
 def forget_old_results():

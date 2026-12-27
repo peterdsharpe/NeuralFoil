@@ -46,7 +46,7 @@ include_in_header:
 
 # Pages
 site_root:
-  files: [figures/*.svg, tutorials/*.png, downloads/*.ipynb, live/live.js, live/neuralfoil.js, live/live.json]
+  files: [figures/*.svg, tutorials/*.png, downloads/*.ipynb, live/live.js, live/neuralfoil.js, live/design.js, live/live.json]
   build_files: [live/live.html]
 sections:
   - title: Get started

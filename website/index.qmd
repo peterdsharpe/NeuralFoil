@@ -9,7 +9,7 @@ body-classes: front-page
 ```{=html}
 <header class="intro">
   <h1>Airfoil aerodynamics in&nbsp;milliseconds</h1>
-  <p>NeuralFoil is a Python package that predicts the lift, drag and boundary layer of almost any airfoil. It also runs right here in your browser: move the sliders.</p>
+  <p>NeuralFoil is a Python package that predicts the lift, drag and boundary layer of almost any airfoil. It also runs right here in your browser: move the sliders, or drag the airfoil.</p>
   <p class="actions">
     <a class="btn btn-primary" href="get-started/first-result.html">Get started</a>
     <a class="btn btn-outline-primary" href="tutorials/index.html">Tutorials</a>
@@ -32,6 +32,7 @@ HTML(Path("live/live.html").read_text())  # Written by live/test.mjs
 <p><b>The colored layer</b> is the boundary layer, the slow air next to the surface. It is drawn to scale, as its displacement thickness. Laminar air flows in smooth sheets, and turbulent air is mixed by small swirls. Separated air no longer follows the surface. A bubble is a short separated part.</p>
 <p><b>The gray lines</b> show how the air flows around the airfoil. This page draws them from two results of NeuralFoil: the velocity at the edge of the boundary layer, and the thickness of the layer. The wind is slow (Mach 0).</p>
 <p><b>Confidence</b> says, roughly, how likely XFoil is to find an answer for this case. Above 90%, NeuralFoil is usually close to XFoil here. It does not say how close both are to reality: a real wing often stalls earlier. This page runs the size “medium” in JavaScript, with the same results as in Python.</p>
+<p><b>Optimize for drag</b> searches for a shape nearby with less drag at the same lift, and about as thick. XFoil, given the same shapes, confirms the savings for the airfoils of the picker: in 108 cases at Reynolds numbers from 100,000 to 10 million, the median saving is 29% by NeuralFoil and 31% by XFoil. At lower Reynolds numbers, XFoil often finds no answer, and sometimes disagrees.</p>
 </div>
 <script type="module" src="live/live.js"></script>
 ```

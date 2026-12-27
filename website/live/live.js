@@ -1,27 +1,42 @@
 // The live airfoil on the front page: the sliders, the picture, the polar and the numbers.
-// NeuralFoil itself is in neuralfoil.js. This file has three parts: `view` turns the state of the
-// sliders into texts and SVG paths, `html` is the markup with these, and `start` keeps the markup
-// up to date in the browser. test.mjs writes the first view into the page, as the still picture.
+// NeuralFoil itself is in neuralfoil.js, and new shapes come from design.js. This file has three
+// parts: `view` turns the state of the sliders into texts and SVG paths, `html` is the markup with
+// these, and `start` keeps the markup up to date in the browser. test.mjs writes the first view
+// into the page, as the still picture.
 import { getAero, loadModel } from "./neuralfoil.js";
+import { constrain, drag, reduceDrag, surfaceY } from "./design.js";
 
-export const firstState = { airfoil: "naca4412", alpha: 8, logRe: 5.5, thickness: 100, camber: 100 };
+// `shape` is null for the airfoil of the picker, else a shape of the visitor's: {kulfan, tilt}.
+// `ghost` is the state that the dashed lines show, where a search or a drag started.
+export const firstState = {
+  airfoil: "naca4412", alpha: 8, logRe: 5.5, thickness: 100, camber: 100, shape: null, ghost: null,
+};
 
 const LOW_CONFIDENCE = 0.5;
 const SEPARATED = 4; // The shape factor H above which the air at the surface flows backward
 const POLAR_ANGLES = Array.from({ length: 21 }, (_, i) => i * 1.5 - 10);
 const SIDES = [0, 1]; // Upper, lower
 const PYTHON_START = "import neuralfoil as nf\naero = nf.";
+const HINT = "Drag the surface of the airfoil to change its shape.";
 
 /* ---- What the page shows for a state ---- */
 
 let polar = {}; // The last one. It stays the same while only the angle changes.
+let ghostPolar = {};
+
+/** The shape of a state: its 18 Kulfan numbers, and the angle of its chord line at zero angle of attack */
+export function shapeOf(model, state) {
+  const base = state.shape ?? model.airfoils[state.airfoil];
+  return {
+    kulfan: deform(base.kulfan, state.thickness / 100, state.camber / 100),
+    tilt: (base.tilt * state.camber) / 100,
+  };
+}
 
 /** Texts and paths for the page. With `later`, the polar may be an old one, and `isOld` tells so. */
 export function view(model, state, later = false) {
-  const airfoil = model.airfoils[state.airfoil];
-  const kulfan = deform(airfoil.kulfan, state.thickness / 100, state.camber / 100);
-  const tilt = (airfoil.tilt * state.camber) / 100; // Angle of the chord line at zero angle of attack
-  const Re = Number((10 ** state.logRe).toPrecision(2));
+  const { kulfan, tilt } = shapeOf(model, state);
+  const Re = reynolds(state);
   const { alpha } = state;
 
   const start = performance.now();
@@ -34,6 +49,13 @@ export function view(model, state, later = false) {
     polar = { conditions, cases };
   }
   const time = performance.now() - start;
+  const ghost = state.ghost && shapeOf(model, state.ghost);
+  const ghostConditions = ghost && [...ghost.kulfan, Re].join();
+  if (ghost && ghostPolar.conditions !== ghostConditions) {
+    const isSame = ghostConditions === polar.conditions && ghost.tilt === tilt; // As at the start of a search
+    const cases = isSame ? polar.cases : POLAR_ANGLES.map((angle) => getAero(model, ghost.kulfan, angle + ghost.tilt, Re));
+    ghostPolar = { conditions: ghostConditions, cases };
+  }
 
   const shape = SIDES.map((side) => surface(kulfan, side));
   const [upper, lower] = shape;
@@ -44,7 +66,8 @@ export function view(model, state, later = false) {
   const low = aero.confidence < LOW_CONFIDENCE;
   return {
     ...picture(shape, aero, alpha + tilt),
-    ...charts(polar.cases, aero, alpha),
+    ...charts(polar.cases, aero, alpha, ghost && ghostPolar.cases),
+    ghost: ghost ? outline(ghost.kulfan, alpha + ghost.tilt) : "M0 0",
     alpha: `${number(alpha, 1)}°`,
     Re: Re.toLocaleString("en-US"),
     flyer: Re < 5e4 ? "paper airplane" : Re < 4e5 ? "model airplane" : Re < 3e6 ? "glider" : "light airplane",
@@ -67,6 +90,9 @@ export function view(model, state, later = false) {
   };
 }
 
+/** The Reynolds number of the slider, with two digits */
+const reynolds = (state) => Number((10 ** state.logRe).toPrecision(2));
+
 /** Scale the thickness and the camber, which are linear in the weights. */
 function deform(kulfan, thickness, camber) {
   const mean = (i) => ((kulfan[i] + kulfan[i + 8]) / 2) * camber;
@@ -82,16 +108,10 @@ function deform(kulfan, thickness, camber) {
 
 /** Points of one side from the leading to the trailing edge, close together at both. */
 function surface(kulfan, side) {
-  const sign = side ? -1 : 1;
   const n = 48;
   return Array.from({ length: n + 1 }, (_, k) => {
     const x = (1 - Math.cos((Math.PI * k) / n)) / 2;
-    let sum = 0;
-    for (let i = 0, binomial = 1; i < 8; binomial *= (7 - i) / (i + 1), i++) {
-      sum += kulfan[8 * side + i] * binomial * x ** i * (1 - x) ** (7 - i);
-    }
-    const nose = kulfan[16] * x * (1 - x) ** 8.5;
-    return { x, y: Math.sqrt(x) * (1 - x) * sum + nose + (sign * x * kulfan[17]) / 2 };
+    return { x, y: surfaceY(kulfan, side, x) };
   });
 }
 
@@ -117,7 +137,7 @@ function describe({ transition, H }, side) {
 function python(model, state, kulfan, tilt, Re) {
   const number = Re.toExponential().replace("+", "");
   const rest = `Re=${number}, model_size="${model.modelSize}")`;
-  if (state.thickness === 100 && state.camber === 100) {
+  if (!state.shape && state.thickness === 100 && state.camber === 100) {
     return `${PYTHON_START}get_aero_from_airfoil("${state.airfoil}", alpha=${state.alpha}, ${rest}`;
   }
   const list = (start) => `[${kulfan.slice(start, start + 8).map((w) => +w.toFixed(4)).join(", ")}]`;
@@ -134,14 +154,21 @@ const number = (value, digits) => value.toFixed(digits).replace(/^-(0\.?0*)$/, "
 
 /* ---- The picture, in thousandths of the chord ---- */
 
-function picture(shape, aero, angle) {
-  // Turn around the quarter chord. The wind stays horizontal.
+/** Turn a point around the quarter chord by the angle of attack. The wind stays horizontal. */
+function turn({ x, y }, angle) {
   const [cosine, sine] = [Math.cos, Math.sin].map((f) => f((angle * Math.PI) / 180));
-  const turn = ({ x, y }) => ({
-    x: 0.25 + (x - 0.25) * cosine + y * sine,
-    y: y * cosine - (x - 0.25) * sine,
-  });
-  const walls = shape.map((points) => points.map(turn));
+  return { x: 0.25 + (x - 0.25) * cosine + y * sine, y: y * cosine - (x - 0.25) * sine };
+}
+
+/** The point of the airfoil that is drawn at a point of the picture: the turn backward */
+const unturn = ({ x, y }, angle) => turn({ x, y }, -angle);
+
+/** The outline of a shape, as in the picture */
+const outline = (kulfan, angle) =>
+  `${line([...surface(kulfan, 0).toReversed(), ...surface(kulfan, 1)].map((point) => turn(point, angle)))}Z`;
+
+function picture(shape, aero, angle) {
+  const walls = shape.map((points) => points.map((point) => turn(point, angle)));
 
   // The displacement thickness on top of the surface: so far, the slow air pushes the flow outward
   const layers = SIDES.map((side) => {
@@ -244,28 +271,32 @@ function curves(points) {
 const part = (fraction) => (fraction + 0.45) / 1.5;
 const CHART = { left: 32, width: 288, height: 120, tops: [24, 180] };
 
-function charts(polar, aero, alpha) {
+function charts(polar, aero, alpha, ghost) {
   const ratios = polar.map(({ CL, CD }) => CL / CD);
   const highest = Math.max(...ratios.filter((_, i) => polar[i].confidence > LOW_CONFIDENCE), aero.CL / aero.CD);
   const top = [30, 60, 90, 120, 150, 200, 300, 400].find((value) => value >= highest) ?? 600;
   const result = { ratioTop: top, ratioMiddle: top / 2 };
-  [["lift", 2.5, polar.map(({ CL }) => CL), aero.CL], ["glide", top, ratios, aero.CL / aero.CD]].forEach(
-    ([name, max, values, now], chart) => {
-      const point = (angle, value) => {
-        const x = CHART.left + ((angle + 10) / 30) * CHART.width;
-        const y = CHART.tops[chart] + (1 - part(value / max)) * CHART.height;
-        return [x, Math.min(Math.max(y, -999), 999)];
-      };
-      const points = values.map((value, i) => point(POLAR_ANGLES[i], value));
-      const sure = polar.map(({ confidence }) => confidence >= LOW_CONFIDENCE);
-      const pieces = curves(points);
-      result[`${name}All`] = `M${points[0]}${pieces.join("")}`;
-      result[`${name}Sure`] = pieces
-        .map((piece, i) => (sure[i] && sure[i + 1] ? `M${points[i]}${piece}` : "")).join("") || "M0 0";
-      result[`${name}Now`] = `translate(${point(alpha, now)})`;
-    },
-  );
+  const lift = ({ CL }) => CL;
+  const glide = ({ CL, CD }) => CL / CD;
+  [["lift", 2.5, lift], ["glide", top, glide]].forEach(([name, max, quantity], chart) => {
+    const point = (angle, value) => {
+      const x = CHART.left + ((angle + 10) / 30) * CHART.width;
+      const y = CHART.tops[chart] + (1 - part(value / max)) * CHART.height;
+      return [x, Math.min(Math.max(y, -999), 999)];
+    };
+    const points = polar.map((result, i) => point(POLAR_ANGLES[i], quantity(result)));
+    result[`${name}All`] = `M${points[0]}${curves(points).join("")}`;
+    result[`${name}Sure`] = sureParts(points, polar);
+    result[`${name}Now`] = `translate(${point(alpha, quantity(aero))})`;
+    result[`${name}Ghost`] = ghost ? sureParts(ghost.map((result, i) => point(POLAR_ANGLES[i], quantity(result))), ghost) : "M0 0";
+  });
   return result;
+}
+
+/** The curve through the points, where the network is confident */
+function sureParts(points, polar) {
+  const sure = polar.map(({ confidence }) => confidence >= LOW_CONFIDENCE);
+  return curves(points).map((piece, i) => (sure[i] && sure[i + 1] ? `M${points[i]}${piece}` : "")).join("") || "M0 0";
 }
 
 /* ---- The page ---- */
@@ -285,7 +316,7 @@ export function html(model, state = firstState) {
     return `<text class="title" x="0" y="${top - 9}">${title}</text>
       ${ticks.map(([fraction, label]) => `<path class="grid" d="M${CHART.left} ${y(fraction)}H${right}"/><text class="tick" x="${CHART.left - 6}" y="${y(fraction) + 4}" ${label}</text>`).join("")}
       <svg x="0" y="${top}" width="${right + 6}" height="${CHART.height}" viewBox="0 ${top} ${right + 6} ${CHART.height}">
-      ${path(`${name}All`, "all")}${path(`${name}Sure`, "sure")}
+      ${path(`${name}Ghost`, "ghost")}${path(`${name}All`, "all")}${path(`${name}Sure`, "sure")}
       <circle r="5.5" data-bind="transform:${name}Now" transform="${v[`${name}Now`]}"/></svg>`;
   };
   const value = (key, label, hint) => `<div class="${key}"><dt>${label}</dt><dd ${text(key)}</dd><dd class="hint" ${hint}</dd></div>`;
@@ -297,8 +328,12 @@ export function html(model, state = firstState) {
       ${path("laminar")}${path("laminarSeparated", "laminar separated")}
       ${path("turbulent")}${path("turbulentSeparated", "turbulent separated")}
       <path class="hatch" fill="url(#live-hatch)" data-bind="d:turbulentSeparated" d="${v.turbulentSeparated}"/>
-      ${path("airfoil")}
+      ${path("airfoil")}${path("ghost")}<circle class="grip" r="12"/>
     </svg>
+    <div class="design">
+      <p><button type="button" class="optimize">Optimize for drag</button><button type="button" class="undo" title="Back to the dashed shape" disabled>Undo</button></p>
+      <p class="status" role="status">${HINT}</p>
+    </div>
     <figcaption><i class="laminar"></i>laminar <i class="turbulent"></i>turbulent <i class="separated"></i>separated
       <dl><dt>Upper side</dt><dd ${text("upper")}</dd><dt>Lower side</dt><dd ${text("lower")}</dd></dl></figcaption>
   </figure>
@@ -324,7 +359,7 @@ export function html(model, state = firstState) {
   </svg>
   <p class="python"><code tabindex="0" ${text("python")}</code><button type="button" title="Copy" aria-label="Copy"><i class="bi bi-copy"></i></button></p>
 </div>
-<noscript><style>.live form, .live .python button, .live .time { display: none !important; }</style></noscript>`;
+<noscript><style>.live form, .live .python button, .live .time, .live .design { display: none !important; }</style></noscript>`;
 }
 
 async function start(live) {
@@ -337,19 +372,23 @@ async function start(live) {
     console.error(error);
     form.outerHTML = '<p class="error">The live airfoil could not load, so this is only a picture. Please load the page again.</p>';
     live.querySelector(".time").remove();
+    live.querySelector(".design").remove();
     return;
   }
   const bound = [...live.querySelectorAll("[data-bind]")].map((element) => [element, ...element.dataset.bind.split(":")]);
   const state = { ...firstState };
+  const picture = live.querySelector(".wind svg");
+  const [optimizeButton, undoButton] = live.querySelectorAll(".design button");
+  const status = live.querySelector(".status");
+  const say = (text) => (status.textContent = text);
 
   // Slow phones draw the polar when the slider rests, so that the airfoil can follow it
-  let waiting, timer, isSlow;
+  let waiting, timer, isSlow, search;
   const update = (later = false) => {
     waiting = false;
     clearTimeout(timer);
-    for (const { name, value, type } of form.elements) state[name] = type === "range" ? Number(value) : value;
     const v = view(model, state, later);
-    if (v.isOld) timer = setTimeout(update, 100);
+    if (v.isOld && !search) timer = setTimeout(update, 100);
     isSlow = v.isSlow ?? isSlow;
     for (const [element, attribute, key] of bound) {
       if (attribute === "text") element.textContent = v[key];
@@ -360,20 +399,209 @@ async function start(live) {
     }
     form.elements.camber.disabled = v.symmetric;
     live.classList.toggle("low", v.low);
+    undoButton.disabled = !state.ghost;
+    showPicker();
+    placeGrip();
   };
-  form.addEventListener("input", ({ target }) => {
-    if (target.name === "airfoil") form.elements.thickness.value = form.elements.camber.value = 100;
+  const schedule = () => {
     if (!waiting) requestAnimationFrame(() => update(isSlow)); // At most one update for each frame
     waiting = true;
+  };
+  const setSliders = () => ["alpha", "thickness", "camber"].forEach((name) => (form.elements[name].value = state[name]));
+
+  // The picker names the airfoil, or says that the visitor changed it
+  const picker = form.elements.airfoil;
+  const changed = Object.assign(new Option("", "changed"), { disabled: true, hidden: true });
+  function showPicker() {
+    if (!state.shape) {
+      changed.remove();
+      picker.value = state.airfoil;
+      return;
+    }
+    changed.text = `${model.airfoils[state.airfoil].title.split(",")[0]}, changed`;
+    if (!changed.parentNode) picker.prepend(changed);
+    changed.selected = true;
+  }
+
+  form.addEventListener("input", ({ target }) => {
+    stop();
+    if (status.textContent !== HINT) say(""); // What a search found holds only where it was
+    if (target.name === "airfoil") {
+      Object.assign(state, { airfoil: target.value, thickness: 100, camber: 100, shape: null, ghost: null });
+      setSliders();
+      say(HINT);
+    } else state[target.name] = Number(target.value);
+    schedule();
   });
   // A thumb that scrolls the page over a slider moves it first: put it back
   let touched;
   form.addEventListener("pointerdown", ({ target }) => (touched = [target, target.value]));
   form.addEventListener("pointercancel", () => {
     const [slider, value] = touched;
+    if (slider.type !== "range") return;
     slider.value = value;
+    state[slider.name] = Number(value);
     update();
   });
+
+  /** Make the shape the visitor's own, with the thickness and camber sliders at 100% */
+  function ownShape() {
+    state.shape = shapeOf(model, state);
+    state.thickness = state.camber = 100;
+    setSliders();
+  }
+  /** Remember the state for the dashed lines and the undo button */
+  const remember = () => (state.ghost = { ...state, ghost: null });
+
+  undoButton.addEventListener("click", () => {
+    stop();
+    Object.assign(state, state.ghost, { logRe: state.logRe });
+    setSliders();
+    say(HINT);
+    update();
+  });
+
+  /* ---- Dragging the surface ---- */
+
+  const angle = () => state.alpha + shapeOf(model, state).tilt;
+  /** Where the pointer is, in chords, along and across the chord line */
+  function toAirfoil({ clientX, clientY }) {
+    const { x, y } = new DOMPoint(clientX, clientY).matrixTransform(picture.getScreenCTM().inverse());
+    return unturn({ x: x / 1000, y: -y / 1000 }, angle());
+  }
+  /** The point of the surface nearest to the pointer, if within reach. Fingers reach farther than mice. */
+  function nearest(event) {
+    const reach = event.pointerType === "mouse" ? 14 : 24; // Pixels
+    const pixels = picture.getScreenCTM().a * 1000; // For one chord
+    const { kulfan } = shapeOf(model, state);
+    const pointer = toAirfoil(event);
+    let best = null;
+    for (const side of SIDES) {
+      for (let i = 0; i <= 80; i++) {
+        const x = 0.012 + (0.95 * (1 - Math.cos((Math.PI * i) / 80))) / 2;
+        const y = surfaceY(kulfan, side, x);
+        const distance = Math.hypot(x - pointer.x, y - pointer.y) * pixels;
+        if (distance < (best?.distance ?? reach)) best = { side, x, distance, offset: y - pointer.y };
+      }
+    }
+    return best;
+  }
+
+  // A mark on the surface where the mouse can grab it, or where it holds it
+  let hover = null, grab = null;
+  const grip = live.querySelector(".grip");
+  function placeGrip() {
+    const at = grab ?? hover;
+    grip.classList.toggle("shown", Boolean(at));
+    picture.style.cursor = grab ? "grabbing" : hover ? "grab" : "";
+    if (!at) return;
+    const point = turn({ x: at.x, y: surfaceY(shapeOf(model, state).kulfan, at.side, at.x) }, angle());
+    grip.setAttribute("transform", `translate(${point.x * 1000} ${-point.y * 1000})`);
+    grip.setAttribute("r", (grab ? 8 : 6) / picture.getScreenCTM().a);
+  }
+
+  picture.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button) return;
+    const at = nearest(event);
+    if (!at) return;
+    stop();
+    say("");
+    if (!state.ghost) remember();
+    ownShape();
+    grab = { ...at, id: event.pointerId, kulfan: state.shape.kulfan };
+    picture.setPointerCapture(event.pointerId);
+    update();
+  });
+  picture.addEventListener("pointermove", (event) => {
+    if (!grab) {
+      hover = event.pointerType === "touch" ? null : nearest(event);
+      picture.style.touchAction = hover ? "none" : ""; // Else a pen that touches down would scroll the page
+      return placeGrip();
+    }
+    if (event.pointerId !== grab.id) return;
+    const target = toAirfoil(event).y + grab.offset;
+    const kulfan = constrain(drag(grab.kulfan, grab.side, grab.x, target), grab.side, grab.kulfan);
+    state.shape = { ...state.shape, kulfan };
+    schedule();
+  });
+  const release = () => {
+    if (!grab) return;
+    grab = null;
+    update();
+  };
+  picture.addEventListener("pointerup", release);
+  picture.addEventListener("pointercancel", release);
+  picture.addEventListener("pointerleave", () => {
+    hover = null;
+    picture.style.touchAction = "";
+    placeGrip();
+  });
+  // A finger on the surface reshapes it; anywhere else it scrolls the page
+  picture.addEventListener("touchstart", (event) => {
+    if (event.touches.length === 1 && nearest(event.touches[0])) event.preventDefault();
+  }, { passive: false });
+
+  /* ---- The search for less drag ---- */
+
+  function optimize() {
+    if (search) return stop("stopped");
+    remember();
+    ownShape();
+    const { kulfan, tilt } = state.shape;
+    const Re = reynolds(state);
+    const before = getAero(model, kulfan, state.alpha + tilt, Re);
+    search = { steps: reduceDrag(model, kulfan, state.alpha + tilt, Re), before, Re, calls: 0, ms: 0 };
+    optimizeButton.textContent = "Stop";
+    status.setAttribute("aria-busy", "true"); // Screen readers wait for the result
+    say("Searching…");
+    update();
+    requestAnimationFrame(searchFrame);
+  }
+  /** One step of the search for each frame, or a part of one: no frame waits long for it */
+  function searchFrame() {
+    if (!search) return;
+    const begin = performance.now();
+    let step;
+    do step = search.steps.next();
+    while (!step.done && !step.value && performance.now() - begin < 8);
+    search.ms += performance.now() - begin;
+    search.calls = step.value?.calls ?? search.calls;
+    if (step.done) return stop("done");
+    if (step.value) {
+      state.shape = { ...state.shape, kulfan: step.value.kulfan };
+      state.alpha = step.value.alpha - state.shape.tilt; // The angle that keeps the lift
+      form.elements.alpha.value = state.alpha;
+      say(`Searching: ${saving()}% less drag so far`);
+      update(true); // The polar follows at the end
+    }
+    requestAnimationFrame(searchFrame);
+  }
+  const saving = () => {
+    const { kulfan, tilt } = state.shape;
+    return Math.round(100 * (1 - getAero(model, kulfan, state.alpha + tilt, search.Re).CD / search.before.CD));
+  };
+  /**
+   * End the search. When it is "done" or "stopped" by its button, say what it found, and go back if
+   * that is no better. Else the visitor changed something, and what it found no longer holds.
+   */
+  function stop(how) {
+    if (!search) return;
+    const effort = `${search.calls.toLocaleString("en-US")} analyses in ${(search.ms / 1000).toFixed(1)} s`;
+    const saved = saving();
+    if (how && saved < 1) Object.assign(state, state.ghost, { ghost: null, logRe: state.logRe });
+    setSliders();
+    say(!how ? ""
+      : saved < 1 ? (how === "done" ? `No shape with less drag nearby, after ${effort}.` : `Stopped before it found less drag, after ${effort}.`)
+      : search.before.confidence < LOW_CONFIDENCE ? `A shape near yours that NeuralFoil is more confident about, after ${effort}. Dashed: yours.`
+      : search.Re < 1e5 ? `NeuralFoil estimates ${saved}% less drag at the same lift, after ${effort}. At Reynolds numbers this low, XFoil may disagree. Dashed: where it started.`
+      : `${saved}% less drag at the same lift, after ${effort}. Dashed: where it started.`);
+    search = null;
+    optimizeButton.textContent = "Optimize for drag";
+    status.setAttribute("aria-busy", "false");
+    update();
+  }
+  optimizeButton.addEventListener("click", optimize);
+
   const button = live.querySelector(".python button");
   button.addEventListener("click", async () => {
     await navigator.clipboard.writeText(button.previousElementSibling.textContent);
