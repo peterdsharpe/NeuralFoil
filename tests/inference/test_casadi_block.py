@@ -491,9 +491,13 @@ def test_steps_give_third_derivatives(name):
 
 def test_aerosandbox_block_agrees():
     """
-    AeroSandbox 4.5 and later use their own NeuralFoil block only if it gives NeuralFoil's results,
+    AeroSandbox 4.5 to 4.6 use their own NeuralFoil block only if it gives NeuralFoil's results,
     also beyond the physical limits of the inputs.
     """
     block = pytest.importorskip("aerosandbox.geometry.airfoil._neuralfoil_block")
+    if not hasattr(block, "agrees_with_neuralfoil"):
+        pytest.skip(
+            "This AeroSandbox runs NeuralFoil's own block steps, so it has no copy to check"
+        )
     block.agrees_with_neuralfoil.cache_clear()
     assert all(block.agrees_with_neuralfoil(size) for size in nf.MODEL_SIZES)
