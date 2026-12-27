@@ -171,7 +171,7 @@ class _Sweep:
     def _add(self, value, slopes, pull_back, curvatures=(), kept=()) -> _Variable:
         """
         Record a step. `pull_back` turns sensitivities to its value into those to earlier variables,
-        as pairs (index, sensitivity). Each curvature (c, dx, dy) stands for a term c * dx * dy of
+        as pairs (index, sensitivity), with a function `times` for their products. Each curvature (c, dx, dy) stands for a term c * dx * dy of
         the second-order change of its value. `kept` are other arrays that these hold.
         """
         self.steps.append((pull_back, curvatures))
@@ -179,7 +179,7 @@ class _Sweep:
         return _Variable(value, slopes, len(self.steps) - 1)
 
     def input(self, value: np.ndarray, slopes: np.ndarray) -> _Variable:
-        return self._add(value, slopes, lambda g: [])
+        return self._add(value, slopes, lambda g, times: [])
 
     def linear(self, x: _Variable, W: np.ndarray, b: Any = 0.0) -> _Variable:
         """Return x @ W + b, or this for each part of x, see `_multiply()`."""
@@ -187,7 +187,7 @@ class _Sweep:
         return self._add(
             _multiply(x.value, W) + b,
             _multiply(x.slopes, W),
-            lambda g: [(i, _multiply(g, W.T))],
+            lambda g, times: [(i, _multiply(g, W.T))],
         )
 
     def elementwise(self, x: _Variable, y, dy, ddy, dddy=None) -> _Variable:
@@ -196,7 +196,7 @@ class _Sweep:
         return self._add(
             y,
             x.slopes * dy[:, None],
-            lambda g: [(i, _times(g, dy))],
+            lambda g, times: [(i, times(g, dy))],
             [(ddy, x.slopes, x.slopes)],
             kept=(dy, ddy),
         )
@@ -215,7 +215,7 @@ class _Sweep:
         return self._add(
             x.value * y.value,
             x.slopes * y.value[:, None] + y.slopes * x.value[:, None],
-            lambda g: [(x.index, _times(g, y.value)), (y.index, _times(g, x.value))],
+            lambda g, times: [(x.index, times(g, y.value)), (y.index, times(g, x.value))],
             [(1.0, x.slopes, y.slopes), (1.0, y.slopes, x.slopes)],
         )
 
@@ -224,24 +224,30 @@ class _Sweep:
         return self._add(
             sum(x.value for x in terms),
             sum(x.slopes for x in terms),
-            lambda g: [(i, g) for i in indices],
+            lambda g, times: [(i, g) for i in indices],
         )
 
     def hessian(self, g: np.ndarray) -> np.ndarray:
         """Return the Hessian [point, input, input] of the sum of g times the last variable."""
+        H = self._hessian(g, safe=False)
+        if not np.all(np.isfinite(H)):  # Rare: then the outputs that nobody reads add nothing
+            H = self._hessian(g, safe=True)
+        return H
+
+    def _hessian(self, g: np.ndarray, safe: bool) -> np.ndarray:
+        """`hessian()`, in which products with sensitivities of 0 are 0 if `safe`, see `_times()`."""
+        times = _times if safe else np.multiply
         sensitivities: list[Any] = [0.0] * (len(self.steps) - 1) + [g]
         H: Any = 0.0
         for pull_back, curvatures in reversed(self.steps):
             g = sensitivities.pop()
-            for i, g_i in pull_back(g):
+            for i, g_i in pull_back(g, times):
                 sensitivities[i] = sensitivities[i] + g_i
             for c, dx, dy in curvatures:
-                w = _times(g, c)[:, None]
-                term = np.vecdot((w * dx)[:, :, None], dy[:, None])
-                if not np.all(np.isfinite(term)):  # Rare, so that the rest need no copies
+                w = times(g, c)[:, None]
+                if safe:
                     dy = np.where(w == 0, 0.0, dy)  # So that w * dx * dy is 0 where w is 0
-                    term = np.vecdot(_times(w, dx)[:, :, None], dy[:, None])
-                H = H + term
+                H = H + np.vecdot(times(w, dx)[:, :, None], dy[:, None])
         return H
 
 
@@ -844,9 +850,11 @@ class _Block(cas.Callback):
                     newest_runs.drop_sweep(bytes(arg[0]), *self.key)
                     result[:, active] = np.einsum("nij,djn->din", H, dX)
                     g = read(6, n_outputs)  # From here on, the changes of g
-                is_read = np.any(g != 0, axis=0).T[:, None, :]  # [point, 1, output]
-                J = np.where(is_read, J, 0.0)  # Outputs that nobody reads add nothing, see _times()
-                result[:, active] += np.einsum("nio,don->din", J, g)
+                changes = np.einsum("nio,don->din", J, g)
+                if not np.all(np.isfinite(changes)):  # Rare: then, as in `_Sweep.hessian()`,
+                    is_read = np.any(g != 0, axis=0).T[:, None, :]  # [point, 1, output]
+                    changes = np.einsum("nio,don->din", np.where(is_read, J, 0.0), g)
+                result[:, active] += changes
             elif self.n_directions > 0:
                 result = np.einsum("nio,din->don", J, read(2, n_inputs)[:, active])
             else:
