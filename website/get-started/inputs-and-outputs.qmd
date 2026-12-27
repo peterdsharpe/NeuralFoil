@@ -133,7 +133,7 @@ A laminar boundary layer becomes turbulent when small waves in it have grown eno
 
 Fits to measured transition give these values on the same scale:
 
-- **About 7 to 8.5 for smooth wings without sweep:** in flight, on smooth test sections of light airplanes' wings at Reynolds numbers of 8 to 13 million, and in quiet wind tunnels above 1 million.
+- **About 7 to 8.5 for smooth wings without sweep:** in flight, on smooth test sections of light airplanes' wings at Reynolds numbers of 7.6 to 12.6 million, and in quiet wind tunnels above 1 million.
 - **8.5 to 12 for laminar separation bubbles,** at lower Reynolds numbers. In such a bubble, the laminar flow separates (it no longer follows the surface) and comes back as turbulent flow.
 
 Papers on stability theory give 12 to 17 for flight, but on another scale, so don't use those numbers here. Fits to measured drag give yet other values, because XFoil's drag has errors other than transition.

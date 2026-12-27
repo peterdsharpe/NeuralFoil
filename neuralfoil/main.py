@@ -282,14 +282,14 @@ def get_aero_from_airfoil(
         n_crit: Critical amplification factor for natural transition to turbulent flow (e^N
             method). NeuralFoil follows XFoil's response to it, and 9 is XFoil's default. On this
             scale, fits to measured transition on smooth unswept wings give about 7 to 8.5: in
-            flight, on light-airplane wing gloves at Reynolds numbers of 8 to 13 million, and in
-            quiet wind tunnels above 1 million. At lower Reynolds numbers, fits to laminar
+            flight, on light-airplane wing gloves at Reynolds numbers of 7.6 to 12.6 million, and
+            in quiet wind tunnels above 1 million. At lower Reynolds numbers, fits to laminar
             separation bubbles give 8.5 to 12. The 12 to 17 of stability-theory papers are on
             another scale, and fits to measured drag give other values, since XFoil's drag has
             errors other than transition. Lower values give earlier transition. This adds drag,
             except at low Reynolds numbers, where it can shorten laminar separation bubbles.
             At Reynolds numbers from 60,000 to 500,000, the lift slope within 3 degrees of zero
-            lift comes out about 14% steeper than measured at 9, in the median (11% with
+            lift comes out 13 to 14% steeper than measured at 9, in the median (11% with
             "xsmall"), and more on thin, lightly cambered sections. Lower values reduce that, but
             move laminar separation bubbles ahead of where they were measured.
         xtr_upper: Where transition is forced on the upper side, as a fraction of the chord. With
