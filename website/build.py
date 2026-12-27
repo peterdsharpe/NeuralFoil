@@ -98,7 +98,7 @@ def draw_accuracy_figure():
         1e8: "Re = 100 million",
     }
     with matplotlib.rc_context(style):
-        fig = Figure(figsize=(6, 4.4), layout="constrained")
+        fig = Figure(figsize=(5.2, 4), layout="constrained")
         ax = fig.add_subplot()
         for Re, label in labels.items():
             points = xfoil[xfoil["Re"] == Re]
@@ -117,7 +117,7 @@ def draw_accuracy_figure():
         ax.set_xticklabels([f"{tick:g}" for tick in ticks])
         ax.set(xlabel="Drag coefficient $C_D$ (log scale)", ylabel="Lift coefficient $C_L$")
         ax.set_ylim(-0.9, 2.35)
-        inset = ax.inset_axes([0.66, 0.9, 0.32, 0.1])
+        inset = ax.inset_axes([0.73, 0.9, 0.26, 0.1])
         inset.fill(airfoil.x(), airfoil.y(), color=gray, alpha=0.35, lw=0)
         inset.text(0.5, -0.03, "HALE_03", color=gray, ha="center", va="top", fontsize=10)
         inset.set_aspect("equal")
