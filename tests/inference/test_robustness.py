@@ -139,7 +139,7 @@ def test_smooth_limits():
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
 def test_confidence_falls_where_the_sides_cross(model_size):
     """Also in the mirror image, which the network sees, too. The factor of the crossing alone is
-    0.00092 here, and the confidence of every size from 0.0004 to 0.0009."""
+    0.00096 here, and the confidence of every size at most 0.00091."""
     mirror = CROSSING_KULFAN | {
         "upper_weights": -CROSSING_KULFAN["lower_weights"],
         "lower_weights": -CROSSING_KULFAN["upper_weights"],
@@ -152,22 +152,29 @@ def test_confidence_falls_where_the_sides_cross(model_size):
         assert np.all(aero["analysis_confidence"] < 2e-3)
 
 
+def _crossing_inputs(fraction):
+    """The network's inputs for `between_kulfan(fraction)`."""
+    kulfan_parameters = between_kulfan(fraction)
+    return np.stack(_core.encode_inputs(kulfan_parameters, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+
+
+def _crossing_onset():
+    """The fraction of `between_kulfan()` where the sides first cross by `CROSSING_TOLERANCE`."""
+    return scipy.optimize.brentq(
+        lambda s: np.min(_crossing_inputs(s) @ _core.THICKNESS_MATRIX) + _core.CROSSING_TOLERANCE,
+        0.4,
+        1.0,
+        xtol=1e-15,
+    )
+
+
 def test_crossing_factor_is_smooth():
     """It is exactly 1 until the sides cross by `CROSSING_TOLERANCE`, and C1 there."""
 
     def factor(fraction):
-        kulfan_parameters = between_kulfan(fraction)
-        x = np.stack(_core.encode_inputs(kulfan_parameters, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
-        return _core.crossing_factor(x)
+        return _core.crossing_factor(_crossing_inputs(fraction))
 
-    def minimum_thickness(fraction):
-        kulfan_parameters = between_kulfan(fraction)
-        x = np.stack(_core.encode_inputs(kulfan_parameters, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
-        return np.min(x @ _core.THICKNESS_MATRIX)
-
-    onset = scipy.optimize.brentq(
-        lambda s: minimum_thickness(s) + _core.CROSSING_TOLERANCE, 0.4, 1.0, xtol=1e-15
-    )
+    onset = _crossing_onset()
     assert factor(onset - 1e-6) == 1
     assert 0 < factor(onset + 0.05) < 1
     step = 1e-12
@@ -175,6 +182,28 @@ def test_crossing_factor_is_smooth():
         _slope(factor, onset + step), _slope(factor, onset - step), atol=1e-6
     )
     assert _slope(factor, onset + 0.02) < -1
+
+
+def test_crossing_factor_is_smooth_to_higher_orders():
+    """Its second and third derivatives are 0 on both sides of the onset, not only its first, and
+    no derivative is NaN where the crossings are 0 or tiny."""
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+    onset = _crossing_onset()
+    x, change = _crossing_inputs(onset), _crossing_inputs(1.0) - _crossing_inputs(0.0)
+    np.testing.assert_allclose(_crossing_inputs(onset + 0.1), x + 0.1 * change, atol=1e-14)
+
+    def factor(step):
+        return _core.crossing_factor(jax.numpy.asarray(x) + step * jax.numpy.asarray(change))
+
+    derivatives = [jax.grad(factor)]
+    for _ in range(2):
+        derivatives.append(jax.grad(derivatives[-1]))
+    steps = np.r_[-1e-3, -1e-9, 0.0, 1e-9, 1e-6, np.linspace(-0.01, 0.05, 61)]
+    for derivative in derivatives:
+        at = np.asarray(jax.jit(jax.vmap(derivative))(steps))
+        np.testing.assert_array_equal(at[:5], 0.0)
+        assert np.all(np.isfinite(at)) and np.any(at != 0)  # It does change, further in
 
 
 def test_crossing_factor_keeps_its_slope():
@@ -195,8 +224,9 @@ def test_crossing_factor_keeps_its_slope():
     def log_factor(depth):
         return np.log(_core.crossing_factor(x + depth * change))
 
-    excess = np.sum(depths[crossing] ** 2)
-    expected = -2 * np.sum(depths[crossing]) / (_core.CROSSING_SCALE**2 + excess)
+    a, u = _core.CROSSING_ONSET, depths[crossing]
+    terms, slopes = u**2 * np.exp(-a / u), (2 * u + a) * np.exp(-a / u)
+    expected = -np.sum(slopes) / (_core.CROSSING_SCALE**2 + np.sum(terms))
     np.testing.assert_allclose(_slope(log_factor, 0.0), expected, rtol=0.1)
     assert expected < -1 / depths.max()
     assert _slope(lambda depth: np.exp(log_factor(depth)), 0.0) < -10  # The factor's own slope

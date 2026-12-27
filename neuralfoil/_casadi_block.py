@@ -478,7 +478,7 @@ class _Decoder(NamedTuple):
     """The constant matrices of `decode_outputs()` for `linear()`, of the inputs from the left."""
 
     mach: np.ndarray  # From the inputs to the Mach number
-    total: np.ndarray  # The sum of the squares of the crossings
+    total: np.ndarray  # The sum of the terms of the crossings
     to_confidence: np.ndarray  # From the factor of the confidence to its column of Q
     constant: np.ndarray  # The other factors in Q
     # With the boundary layer:
@@ -558,16 +558,14 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     )
     ### And for airfoils whose sides cross: see `_core.crossing_factor()`
     thickness = s.linear(latent.x, _core.THICKNESS_MATRIX, _core.CROSSING_TOLERANCE)  # Plus it
-    t = np.asarray(thickness.value)
-    is_negative = t < 0
-    squares = s.elementwise(
-        thickness,
-        np.where(is_negative, t, 0.0) ** 2,
-        np.where(is_negative, 2 * t, 0.0),
-        np.where(is_negative, 2.0, 0.0),
-        np.zeros_like(t),
+    a, u = _core.CROSSING_ONSET, -np.asarray(thickness.value)  # u: the crossing beyond it
+    is_crossing = u > a / 600
+    u = np.where(is_crossing, u, 1.0)
+    exp, v = np.where(is_crossing, np.exp(-a / u), 0.0), a / u
+    terms = s.elementwise(  # u^2 exp(-a / u), and its derivatives by the thickness, -d/du
+        thickness, exp * u**2, -exp * (2 * u + a), exp * (2 + 2 * v + v**2), -exp * v**3 / u
     )
-    excess = s.linear(squares, d.total)
+    excess = s.linear(terms, d.total)
     e, s2 = np.asarray(excess.value), _core.CROSSING_SCALE**2
     f = 1 / (1 + e / s2)
     crossing_factor = s.elementwise(excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3)

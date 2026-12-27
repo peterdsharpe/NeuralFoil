@@ -104,7 +104,8 @@ function crossingFactor(s, x) {
       shapes += BINOMIALS[j] * station ** j * (1 - station) ** (7 - j) * (x[j] - x[8 + j]);
     }
     const thickness = Math.sqrt(station) * (1 - station) * shapes + (station * x[17]) / s.TE_THICKNESS_SCALE;
-    if (thickness + s.CROSSING_TOLERANCE < 0) excess += (thickness + s.CROSSING_TOLERANCE) ** 2;
+    const crossing = -(thickness + s.CROSSING_TOLERANCE); // Beyond the tolerance
+    if (crossing > s.CROSSING_ONSET / 600) excess += crossing ** 2 * Math.exp(-s.CROSSING_ONSET / crossing);
   }
   return 1 / (1 + excess / s.CROSSING_SCALE ** 2);
 }

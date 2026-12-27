@@ -288,25 +288,33 @@ THICKNESS_MATRIX = _thickness_matrix()
 # Fits of thin trailing edges can dip to -0.00076 (m9, the worst of the UIUC airfoils), so crossings
 # by less than this, as a fraction of the chord, don't count.
 CROSSING_TOLERANCE = 0.001
-# The crossing beyond that at one station, as a fraction of the chord, that halves the confidence
+# Crossings beyond that start smoothly over about this much, as a fraction of the chord: they count
+# as u^2 exp(-ONSET / u), for a crossing u beyond the tolerance, so that every derivative is 0 at u = 0
+CROSSING_ONSET = 0.001
+# The crossing far beyond that, at one station, as a fraction of the chord, that would halve the
+# confidence without the onset. With it, the confidence halves at a crossing of 0.00245 beyond the
+# tolerance, 0.35% of the chord in all.
 CROSSING_SCALE = 0.002
 
 
 def crossing_factor(x: Array) -> Array:
     """
     The factor of the confidence for the network's inputs `x`, which is below 1 where the sides of
-    the airfoil cross: 1 / (1 + (excess / `CROSSING_SCALE`)^2), with the excess the root of the sum
-    of the squares of the local thicknesses below -`CROSSING_TOLERANCE`, plus it. It is exactly 1
-    for every other shape. Its tail is heavy, so that the confidence of a deep crossing keeps a
-    slope back toward shapes that don't cross: its logarithm falls by about 2 / excess.
+    the airfoil cross: 1 / (1 + E / `CROSSING_SCALE`^2), with E the sum over the stations of
+    u^2 exp(-`CROSSING_ONSET` / u), for the crossings u beyond `CROSSING_TOLERANCE` there. It is
+    exactly 1 for every other shape, and smooth (C-infinity) where crossings start to count. Its
+    tail is heavy, so that the confidence of a deep crossing keeps a slope back toward shapes that
+    don't cross: its logarithm falls by about 2 / sqrt(E).
     """
     xp = library(x)
     tolerance = np.full(_spec.N_BL_POINTS, CROSSING_TOLERANCE)
-    thickness = _arrays.linear(  # Plus the tolerance
+    u = -_arrays.linear(  # The crossings beyond the tolerance
         x, _arrays.as_like(THICKNESS_MATRIX.T, x), _arrays.as_like(tolerance, x)
     )
-    negative = xp.where(thickness < 0, thickness, 0.0)
-    excess = xp.sum(negative**2, axis=1 if _arrays.is_casadi(x) else -1)
+    is_crossing = u > CROSSING_ONSET / 600  # Below, the terms are under exp(-600), and 0 here
+    u = xp.where(is_crossing, u, 1.0)  # A safe value where unused, so that gradients aren't NaN
+    terms = xp.where(is_crossing, u**2 * xp.exp(-CROSSING_ONSET / u), 0.0)
+    excess = xp.sum(terms, axis=1 if _arrays.is_casadi(x) else -1)
     return 1 / (1 + excess / CROSSING_SCALE**2)
 
 
