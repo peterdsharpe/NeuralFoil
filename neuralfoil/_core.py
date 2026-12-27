@@ -272,9 +272,10 @@ def mach_factor(mach: Array | float) -> Array | float:
 # Where the sides are checked for crossings, as a fraction of the chord: the stations of the boundary
 # layer, and 5 more toward the leading edge, x/c = 1/2048 to 1/128, since the first station is at
 # 1/64 and an optimizer can move a crossing in front of it. Near the nose, the local thickness is
-# about sqrt(x) times the difference of the first weights: of random shapes that cross only there,
-# these stations miss none by more than 0.00003 beyond the tolerance, and more toward the nose
-# would catch no more. Every UIUC airfoil is at least 0.00095 thick at these. Stations after the last
+# about sqrt(x) times the difference of the first weights. On random samples (UIUC airfoils with
+# their first two weights moved, not a proof), the 32 stations alone missed crossings at the nose
+# of up to about 0.03 beyond the tolerance, and these miss none deeper than about 0.00005; more
+# toward the nose would catch no more. Every UIUC airfoil is at least 0.00095 thick at these. Stations after the last
 # one, 0.984, would catch nothing more: toward the trailing edge, crossings shrink as 1 - x.
 CROSSING_X_POINTS = np.concatenate([2.0 ** np.arange(-11, -6), _spec.BL_X_POINTS])
 
