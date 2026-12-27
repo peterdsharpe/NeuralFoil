@@ -124,12 +124,14 @@ def _multiply(x: np.ndarray, W: np.ndarray) -> np.ndarray:
     n = len(rows) // n_rows * n_rows  # The rows in full blocks
     for i in range(0, n_out, n_columns):
         columns = slice(i, i + n_columns)
-        np.matmul(
-            rows[:n].reshape(-1, n_rows, n_in),
-            W[:, columns],
-            out=result[:n].reshape(-1, n_rows, n_out)[:, :, columns],
-        )
-        np.matmul(rows[n:], W[:, columns], out=result[n:, columns])
+        if n > 0:
+            np.matmul(
+                rows[:n].reshape(-1, n_rows, n_in),
+                W[:, columns],
+                out=result[:n].reshape(-1, n_rows, n_out)[:, :, columns],
+            )
+        if n < len(rows):
+            np.matmul(rows[n:], W[:, columns], out=result[n:, columns])
     return result.reshape(*x.shape[:-1], x.shape[-1] // n_in * n_out)
 
 
@@ -194,7 +196,7 @@ class _Sweep:
         r = np.sqrt(x.value * x.value + 1)
         y = _core.squareplus(x.value)
         r3 = r * r * r
-        return self.elementwise(x, y, y / r, 0.5 / r3, -1.5 * x.value / (r3 * r * r))
+        return self.elementwise(x, y, y / r, 0.5 / r3)  # The Hessian needs no third derivatives
 
     def multiply(self, x: _Variable, y: _Variable) -> _Variable:
         return self._add(
@@ -293,6 +295,25 @@ def _encoder() -> np.ndarray:
 
 
 _ENCODER = _encoder()
+# The columns that `_core.encode_inputs()` limits, the trailing-edge thickness, n_crit and the
+# forced transitions, with the scale and the shift before the limit, and the limits (none above, inf)
+_LIMITED = [
+    _spec.INPUT_SLICES[key_path].start
+    for key_path in [
+        ("kulfan_parameters", "TE_thickness"),
+        ("n_crit",),
+        ("xtr_upper",),
+        ("xtr_lower",),
+    ]
+]
+_LIMITS = np.array(
+    [
+        [_spec.TE_THICKNESS_SCALE, 1 / _spec.N_CRIT_SCALE, 1.0, 1.0],
+        [0.0, -_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE, 0.0, 0.0],
+        [0.0, _core.N_CRIT_LIMIT, _core.XTR_LIMITS[0], _core.XTR_LIMITS[0]],
+        [np.inf, np.inf, _core.XTR_LIMITS[1], _core.XTR_LIMITS[1]],
+    ]
+)
 
 
 def encode_inputs(s: Recorder, inputs: V) -> V:
@@ -330,13 +351,11 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     )
     dy, ddy, dddy = np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
 
-    def limited(column: int, scale: float, shift: float, lower, upper=None) -> None:
-        """The derivatives of `_core.limit(scale * x + shift, lower, upper)`."""
-        derivatives = _limit_derivatives(scale * v[:, column] + shift, lower, upper)
-        for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
-            d[:, column] = scale**order * d_limit
-
-    limited(slices["kulfan_parameters", "TE_thickness"].start, _spec.TE_THICKNESS_SCALE, 0, 0.0)
+    # The derivatives of `_core.limit(scale * x + shift, lower, upper)`, of all columns at once
+    scale, shift, lower, upper = _LIMITS
+    derivatives = _limit_derivatives(scale * v[:, _LIMITED] + shift, lower, upper)
+    for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
+        d[:, _LIMITED] = scale**order * d_limit
 
     # sin(2a), cos(a) and 1 - cos(a)^2, of a in degrees
     k = np.pi / 180
@@ -351,11 +370,6 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     dy[:, column] = 1 / (_spec.LN_RE_SCALE * Re)
     ddy[:, column] = -1 / (_spec.LN_RE_SCALE * Re**2)
     dddy[:, column] = 2 / (_spec.LN_RE_SCALE * Re**3)
-
-    shift = -_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE
-    limited(slices["n_crit",].start, 1 / _spec.N_CRIT_SCALE, shift, _core.N_CRIT_LIMIT)
-    for key in ("xtr_upper", "xtr_lower"):
-        limited(slices[key,].start, 1.0, 0.0, *_core.XTR_LIMITS)
     return s.elementwise(u, y, dy, ddy, dddy)
 
 
@@ -442,6 +456,44 @@ class Outputs(NamedTuple, Generic[V]):
     if `network()` gave them."""
 
 
+class _Decoder(NamedTuple):
+    """The constant matrices of `decode_outputs()` for `linear()`, of the inputs from the left."""
+
+    mach: np.ndarray  # From the inputs to the Mach number
+    total: np.ndarray  # The sum of the squares of the crossings
+    to_confidence: np.ndarray  # From the factor of the confidence to its column of Q
+    constant: np.ndarray  # The other factors in Q
+    # With the boundary layer:
+    ue: np.ndarray | None  # From the outputs to the edge velocities
+    Re: np.ndarray | None  # From the inputs to the Reynolds number, at each station
+    to_theta: (
+        np.ndarray | None
+    )  # From the factors of the momentum thicknesses to their columns of Q
+
+
+@functools.cache
+def _decoder(n_outputs: int) -> _Decoder:
+    confidence = _spec.OUTPUT_SLICES["analysis_confidence",].start
+    constant = np.ones(n_outputs)
+    constant[confidence] = 0
+    ue = Re = to_theta = None
+    if n_outputs > _spec.N_SCALAR_OUTPUTS:  # With the boundary layer
+        constant[_THETA] = 0
+        n = len(_UE)  # The stations of both sides
+        ue = _select(zip(_UE, range(n), strict=True), n_outputs, n)
+        Re = _select([(_input_column("Re"), j) for j in range(n)], N_INPUTS, n)
+        to_theta = _select(enumerate(_THETA), n, n_outputs)
+    return _Decoder(
+        mach=_select([(_input_column("mach"), 0)], N_INPUTS, 1),
+        total=np.ones((_spec.N_BL_POINTS, 1)),
+        to_confidence=_select([(0, confidence)], 1, n_outputs),
+        constant=constant,
+        ue=ue,
+        Re=Re,
+        to_theta=to_theta,
+    )
+
+
 def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -> Outputs[V]:
     """
     Return the physical outputs of the network's `latent` ones, for the `inputs` of
@@ -473,7 +525,8 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     )
 
     ### The confidence is lower beyond the Mach numbers of the training data
-    mach = s.linear(inputs, _select([(_input_column("mach"), 0)], N_INPUTS, 1))
+    d = _decoder(n_outputs)
+    mach = s.linear(inputs, d.mach)
     excess = np.asarray(mach.value) - _spec.MAX_MACH
     sd = _spec.MACH_STANDARD_DEVIATION
     e = _core._at_least_zero(excess) / sd
@@ -496,18 +549,12 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         np.where(is_negative, 2.0, 0.0),
         np.zeros_like(t),
     )
-    excess = s.linear(squares, np.ones((_spec.N_BL_POINTS, 1)))
+    excess = s.linear(squares, d.total)
     e, sd2 = np.asarray(excess.value), _core.CROSSING_STANDARD_DEVIATION**2
     f = np.exp(-e / sd2)
     crossing_factor = s.elementwise(excess, f, -f / sd2, f / sd2**2, -f / sd2**3)
 
-    constant = np.ones(n_outputs)  # The other factors
-    constant[confidence] = 0
-    if include_boundary_layer:
-        constant[_THETA] = 0
-    Q = s.linear(
-        s.multiply(mach_factor, crossing_factor), _select([(0, confidence)], 1, n_outputs), constant
-    )
+    Q = s.linear(s.multiply(mach_factor, crossing_factor), d.to_confidence, d.constant)
 
     if include_boundary_layer:
         ### The boundary layer: (10^t - offset) / (sqrt(ue^2 + floor^2) * Re) and H_ref * exp(h)
@@ -519,7 +566,7 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         )
         dP[:, _H] = ddP[:, _H] = dddP[:, _H] = P[:, _H]
 
-        ue = s.linear(latent.outputs, _select(zip(_UE, range(64), strict=True), n_outputs, 64))
+        ue = s.linear(latent.outputs, d.ue)
         u, floor = np.asarray(ue.value), _matrices(model_size).theta_denominator_floor
         r = _core.theta_denominator(u, floor)
         one_over_denominator = s.elementwise(
@@ -529,11 +576,10 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
             (2 * u**2 - floor**2) / r**5,
             3 * u * (3 * floor**2 - 2 * u**2) / r**7,
         )
-        Re = s.linear(inputs, _select([(_input_column("Re"), j) for j in range(64)], N_INPUTS, 64))
+        Re = s.linear(inputs, d.Re)
         R = np.asarray(Re.value)
         one_over_Re = s.elementwise(Re, 1 / R, -1 / R**2, 2 / R**3, -6 / R**4)
-        to_theta = _select(enumerate(_THETA), 64, n_outputs)
-        Q = s.add(Q, s.linear(s.multiply(one_over_denominator, one_over_Re), to_theta))
+        Q = s.add(Q, s.linear(s.multiply(one_over_denominator, one_over_Re), d.to_theta))
 
     outputs = s.multiply(s.elementwise(latent.outputs, P, dP, ddP, dddP), Q)
     return Outputs(outputs, latent.ue_over_vinf)
