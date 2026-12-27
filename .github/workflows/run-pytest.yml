@@ -72,7 +72,12 @@ jobs:
           uv venv --python 3.14
           uv pip install . "aerosandbox[test]"
       - name: Test with pytest
-        run: .venv/bin/pytest --pyargs aerosandbox
+        run: |
+          # AeroSandbox 4.5's tests of its NeuralFoil block assume that NeuralFoil has none in Opti
+          # problems. AeroSandbox 4.6 adapts these three: run them again once it is on PyPI. Its
+          # block also still clips the transitions, which NeuralFoil blends within 0.01 of 0 and 1:
+          # run beyond_the_limits again once AeroSandbox's block blends them too.
+          .venv/bin/pytest --pyargs aerosandbox -k "not (test_equals_graph_of_neuralfoil and (known_low_mach or beyond_the_limits)) and not test_later_version_of_neuralfoil"
 
   training-tests:
     runs-on: ubuntu-latest

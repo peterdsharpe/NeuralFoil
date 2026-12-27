@@ -12,6 +12,25 @@ CAMBERED_KULFAN = {
 }
 
 
+# An optimized airfoil whose lower side lies above the upper one from x/c 0.5 to 0.85, by up to
+# 2.8% of the chord: no solver can analyze it
+CROSSING_KULFAN = {
+    "upper_weights": np.array([0.1518, 0.3294, -0.2472, 0.4964, -0.2469, 0.2826, -0.1394, 0.4847]),
+    "lower_weights": np.array([-0.0271, 0.2600, -0.3761, 0.4851, -0.2461, 0.3181, 0.4988, -0.1359]),
+    "leading_edge_weight": -0.3709,
+    "TE_thickness": 0.00087,
+}
+
+
+def between_kulfan(fraction: float) -> dict:
+    """Kulfan parameters from `CAMBERED_KULFAN` (0) to `CROSSING_KULFAN` (1). The sides start to
+    cross at about 0.57."""
+    return {
+        key: CAMBERED_KULFAN[key] + fraction * (CROSSING_KULFAN[key] - CAMBERED_KULFAN[key])
+        for key in CAMBERED_KULFAN
+    }
+
+
 def random_outputs(rng: np.random.Generator, n_cases: int) -> dict:
     """Generate random, physically plausible user-facing model outputs."""
     return {

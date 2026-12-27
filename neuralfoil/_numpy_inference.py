@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 
-from neuralfoil import _spec
+from neuralfoil import _core, _spec
 
 
 def _squareplus_into(x: np.ndarray, out: np.ndarray, scratch: np.ndarray) -> None:
@@ -85,7 +85,7 @@ def _evaluate_block(x: np.ndarray, model, *, scalar_output: bool) -> np.ndarray:
     y[:, confidence.start] -= correction
     transition_start = _spec.OUTPUT_SLICES[("transition", "upper")].start
     transition_stop = _spec.OUTPUT_SLICES[("transition", "lower")].stop
-    np.clip(
-        y[:, transition_start:transition_stop], 0, 1, out=y[:, transition_start:transition_stop]
+    y[:, transition_start:transition_stop] = _core.limit_transitions(
+        y[:, transition_start:transition_stop]
     )
     return y

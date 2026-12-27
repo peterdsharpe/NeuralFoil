@@ -104,7 +104,6 @@ def get_aero_from_kulfan_parameters(
     model_size = current_model_size(model_size)
     if model_size not in MODEL_SIZES:
         raise ValueError(f"Invalid {model_size=}. Must be one of {MODEL_SIZES}.")
-    model = _load_model(model_size)
 
     n = _spec.N_WEIGHTS_PER_SIDE
     weights = {key: rows(kulfan_parameters[key]) for key in ("upper_weights", "lower_weights")}
@@ -131,6 +130,52 @@ def get_aero_from_kulfan_parameters(
     }
     alpha, Re, mach, n_crit, xtr_upper, xtr_lower = inputs[2 * n + 2 :]
 
+    evaluate = _evaluate_graph
+    if any(is_casadi(value) for value in inputs):
+        from neuralfoil import _casadi_block
+
+        if _casadi_block.is_in_optimization(inputs):  # One block in the graph, for speed
+            evaluate = _casadi_block.evaluate
+    results = evaluate(inputs, model_size, include_boundary_layer)
+    output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
+    if library(inputs) is not np and not any(is_casadi(value) for value in inputs):
+        return results  # JAX and PyTorch can only return plain dictionaries from traced functions
+    return AeroResult(
+        _spec.tree_from_key_paths(
+            {
+                field.key_path: number_or_array(_spec.get_key_path(results, field.key_path))
+                for field in output_fields
+            }
+        ),
+        evaluate_in_full=partial(
+            get_aero_from_kulfan_parameters,
+            kulfan_parameters,
+            alpha=alpha,
+            Re=Re,
+            mach=mach,
+            n_crit=n_crit,
+            xtr_upper=xtr_upper,
+            xtr_lower=xtr_lower,
+            model_size=model_size,
+            include_boundary_layer=True,
+        ),
+    )
+
+
+def _evaluate_graph(
+    inputs: list[Array], model_size: str, include_boundary_layer: bool
+) -> dict[str, Any]:
+    """Evaluate NeuralFoil in the library of the inputs, given in the order of `_casadi_block.INPUT_NAMES`."""
+    model = _load_model(model_size)
+    n = _spec.N_WEIGHTS_PER_SIDE
+    kulfan_parameters = {
+        "upper_weights": inputs[:n],
+        "lower_weights": inputs[n : 2 * n],
+        "leading_edge_weight": inputs[2 * n],
+        "TE_thickness": inputs[2 * n + 1],
+    }
+    alpha, Re, mach, n_crit, xtr_upper, xtr_lower = inputs[2 * n + 2 :]
+
     x = stack_features(
         _core.encode_inputs(
             kulfan_parameters=kulfan_parameters,
@@ -143,7 +188,6 @@ def get_aero_from_kulfan_parameters(
         )
     )
     xp = library(x)
-    output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     scalar_output = not include_boundary_layer
     if xp is np:
         y_fused = _numpy_inference.evaluate_model(x, model, scalar_output=scalar_output)
@@ -178,29 +222,9 @@ def get_aero_from_kulfan_parameters(
         mach,
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
+        x=x,
     )
-    if xp is not np and not is_casadi(x):
-        return results  # JAX and PyTorch can only return plain dictionaries from traced functions
-    return AeroResult(
-        _spec.tree_from_key_paths(
-            {
-                field.key_path: number_or_array(_spec.get_key_path(results, field.key_path))
-                for field in output_fields
-            }
-        ),
-        evaluate_in_full=partial(
-            get_aero_from_kulfan_parameters,
-            kulfan_parameters,
-            alpha=alpha,
-            Re=Re,
-            mach=mach,
-            n_crit=n_crit,
-            xtr_upper=xtr_upper,
-            xtr_lower=xtr_lower,
-            model_size=model_size,
-            include_boundary_layer=True,
-        ),
-    )
+    return results
 
 
 @_read_once
@@ -268,7 +292,9 @@ def get_aero_from_airfoil(
     "analysis_confidence" is then nearly zero, though for Mach numbers only from about 1.
 
     Values beyond a physical limit count as the limit, so their derivatives are zero: a negative
-    trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1.
+    trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1. Just beyond
+    the limit (within 0.0002, 0.045 and 0.01), the derivatives fall smoothly to zero, so that they
+    are continuous. The transitions approach 0 and 1 smoothly, within 0.01.
 
     Args:
         airfoil: The name of any NACA 4-digit airfoil, such as "naca4412", or of any airfoil in the
@@ -305,7 +331,8 @@ def get_aero_from_airfoil(
             the inputs, broadcast together.
 
             - "analysis_confidence": From 0 to 1. Roughly, how likely XFoil is to find a solution,
-              lowered far from the training data. It is not an estimate of the error.
+              lowered far from the training data. It is not an estimate of the error. It also falls
+              to about 0 for shapes whose sides cross.
             - "CL": Lift coefficient.
             - "CD": Drag coefficient.
             - "CM": Moment coefficient about the point (0.25, 0) of the coordinates, positive nose up.
