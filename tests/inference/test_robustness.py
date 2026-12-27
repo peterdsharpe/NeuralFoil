@@ -139,7 +139,7 @@ def test_smooth_limits():
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
 def test_confidence_falls_where_the_sides_cross(model_size):
     """Also in the mirror image, which the network sees, too. The factor of the crossing alone is
-    0.00096 here, and the confidence of every size at most 0.00091."""
+    0.023 here, and the confidence of every size at most 0.022."""
     mirror = CROSSING_KULFAN | {
         "upper_weights": -CROSSING_KULFAN["lower_weights"],
         "lower_weights": -CROSSING_KULFAN["upper_weights"],
@@ -149,7 +149,7 @@ def test_confidence_falls_where_the_sides_cross(model_size):
         aero = nf.get_aero_from_kulfan_parameters(
             kulfan_parameters, alpha=np.array([2.0, 3.4, 5.0]), Re=3e4, model_size=model_size
         )
-        assert np.all(aero["analysis_confidence"] < 2e-3)
+        assert np.all(aero["analysis_confidence"] < 0.03)
 
 
 def _crossing_inputs(fraction):
@@ -207,13 +207,14 @@ def test_crossing_factor_is_smooth_to_higher_orders():
 
 
 def test_crossing_factor_keeps_its_slope():
-    """Where the sides cross by 0.5% of the chord, the logarithm of the factor still falls by about
-    2 / depth, so that a constraint on the confidence leads back to shapes that don't cross."""
-    shape = between_kulfan(0.65)
+    """Where the sides cross by 1.45% of the chord, beyond the 1.15% that halves the factor, its
+    logarithm still falls by about 2 / depth, so that a constraint on the confidence leads back to
+    shapes that don't cross."""
+    shape = between_kulfan(0.8)
     x = np.stack(_core.encode_inputs(shape, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
     depths = -(x @ _core.THICKNESS_MATRIX + _core.CROSSING_TOLERANCE)
     crossing = depths > 0
-    assert 2 <= np.sum(crossing) <= 6 and 0.003 < depths.max() < 0.005
+    assert 6 <= np.sum(crossing) <= 8 and 0.012 < depths.max() < 0.015
     # A change of the upper side that deepens each crossing by its own size
     upper = _spec.INPUT_SLICES["kulfan_parameters", "upper_weights"]
     change = np.zeros_like(x)
@@ -234,13 +235,14 @@ def test_crossing_factor_keeps_its_slope():
 
 def test_crossing_factor_sees_the_leading_edge():
     """Sides that cross only in front of the first station of the boundary layer, x/c = 1/64, by up
-    to 0.45% of the chord, still lower the factor, which rises as the first weights move apart."""
+    to 0.45% of the chord, still lower the factor (to 0.80), which rises as the first weights move
+    apart."""
     shape = KULFAN | {"upper_weights": KULFAN["upper_weights"] + np.r_[-0.4, 0.6, np.zeros(6)]}
     x = np.stack(_core.encode_inputs(shape, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
     thickness = x @ _core.THICKNESS_MATRIX
     is_station = np.isin(_core.CROSSING_X_POINTS, _spec.BL_X_POINTS)
     assert np.min(thickness[is_station]) > 0 and np.min(thickness) < -0.004
-    assert _core.crossing_factor(x) < 0.5
+    assert _core.crossing_factor(x) < 0.9
     change = np.zeros_like(x)  # Of the upper side's first weight, and so of u0 - l0
     change[_spec.INPUT_SLICES["kulfan_parameters", "upper_weights"].start] = 1.0
     assert _slope(lambda step: _core.crossing_factor(x + step * change), 0.0) > 1

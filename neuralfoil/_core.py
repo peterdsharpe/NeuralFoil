@@ -302,10 +302,12 @@ CROSSING_TOLERANCE = 0.001
 # Crossings beyond that start smoothly over about this much, as a fraction of the chord: they count
 # as u^2 exp(-ONSET / u), for a crossing u beyond the tolerance, so that every derivative is 0 at u = 0
 CROSSING_ONSET = 0.001
-# The crossing far beyond that, at one station, as a fraction of the chord, that would halve the
-# confidence without the onset. With it, the confidence halves at a crossing of 0.00245 beyond the
-# tolerance, 0.35% of the chord in all.
-CROSSING_SCALE = 0.002
+# The crossing far beyond that, at one point, as a fraction of the chord, that would halve the
+# confidence without the onset. With it, the confidence halves at a crossing of 0.0105 beyond the
+# tolerance, 1.15% of the chord in all; a crossing of 0.5% at one point leaves 0.89 of it. Smaller
+# scales curve the factor as 1 / scale^4, so that optimizers that start from a crossing shape push
+# against it instead of leaving the crossing.
+CROSSING_SCALE = 0.01
 
 
 def crossing_factor(x: Array) -> Array:
@@ -315,7 +317,8 @@ def crossing_factor(x: Array) -> Array:
     u^2 exp(-`CROSSING_ONSET` / u), for the crossings u beyond `CROSSING_TOLERANCE` there. It is
     exactly 1 for every other shape, and smooth (C-infinity) where crossings start to count. Its
     tail is heavy, so that the confidence of a deep crossing keeps a slope back toward shapes that
-    don't cross: its logarithm falls by about 2 / sqrt(E).
+    don't cross: where E is well beyond `CROSSING_SCALE`^2, its logarithm falls by about
+    2 / sqrt(E).
     """
     xp = library(x)
     tolerance = np.full(len(CROSSING_X_POINTS), CROSSING_TOLERANCE)

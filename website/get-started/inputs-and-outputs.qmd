@@ -75,7 +75,7 @@ The result is a dictionary:
 | `"CD"` | Drag coefficient, always positive |
 | `"CM"` | Moment coefficient about [the point (0.25, 0)](#moment). Positive: turns the nose up. |
 | `"transition"` | Where the flow becomes turbulent, as x/c from 0 to 1. A dictionary with `"upper"` and `"lower"`. 1: laminar up to the trailing edge. |
-| <code>\"analysis_<wbr>confidence\"</code> | From 0 to 1: roughly, how likely XFoil is to find a solution, lowered far from the training data, and lower for shapes whose sides cross: about 0.001 where they cross by up to 2.8% of the chord over a third of it. [Not an estimate of the error.](../guides/limits.qmd#confidence) |
+| <code>\"analysis_<wbr>confidence\"</code> | From 0 to 1: roughly, how likely XFoil is to find a solution, lowered far from the training data, and lower for shapes whose sides cross: about 0.02 where they cross by up to 2.8% of the chord over a third of it. [Not an estimate of the error.](../guides/limits.qmd#confidence) |
 | <code>\"boundary_<wbr>layer\"</code> | [Profiles along both sides](#boundary-layer), only if you ask for them |
 
 : {tbl-colwidths="[40,60]"}

@@ -137,7 +137,7 @@ def test_gradients_in_the_smooth_limits(library, name, value):
 
 def test_gradient_where_the_sides_cross(library):
     """The confidence falls for airfoils whose sides cross, see `_core.crossing_factor()`."""
-    shape = between_kulfan(0.62)
+    shape = between_kulfan(0.7)
 
     def function(x):
         kulfan_parameters = shape | {"upper_weights": x}
