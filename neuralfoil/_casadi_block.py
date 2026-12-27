@@ -70,6 +70,9 @@ _H = np.r_[
 # The most points in one block. With more, arrays can exceed 32 MB. Then, Linux provides new memory
 # for each of them, which takes longer than the computation.
 N_POINTS = 300
+# and the most memory of the largest arrays of a run, [point, 1 + active input, width]: with fewer
+# points, they stay in the cache of a core, so each point costs less
+CHUNK_BYTES = 2**21
 
 
 class Variable(Protocol):
@@ -614,7 +617,7 @@ class _NewestRuns(threading.local):
         results = self.results
         while len(results) > MAX_RUNS:
             results.pop(next(iter(results)))
-        nbytes = sum(map(_nbytes, results.values()))
+        nbytes = sum(len(X) + _nbytes(run) for (X, *_), run in results.items())
         for key in list(results)[:-1]:
             outputs, sweep = results[key]
             if nbytes <= MAX_BYTES:
@@ -623,7 +626,8 @@ class _NewestRuns(threading.local):
                 nbytes -= sweep.nbytes
                 results[key] = outputs, None
         while nbytes > MAX_BYTES and len(results) > 1:
-            nbytes -= _nbytes(results.pop(next(iter(results))))
+            key = next(iter(results))
+            nbytes -= len(key[0]) + _nbytes(results.pop(key))
 
 
 def _nbytes(run: tuple) -> int:
@@ -637,10 +641,12 @@ def forget_runs() -> None:
     newest_runs.results.clear()
 
 
-# The most memory that the newest runs of each thread keep, unless the newest alone takes more
+# The most memory that the newest runs of each thread keep, with their inputs, unless the newest
+# alone takes more
 MAX_BYTES = 5e8
-# and the most runs: many small runs would also take memory that `_nbytes()` doesn't count
-MAX_RUNS = 400
+# and the most runs: each also takes some memory that `_nbytes()` doesn't count. One iteration of
+# an optimizer needs all of its runs, which can be many, as a run can have as few as 13 points.
+MAX_RUNS = 4000
 newest_runs = _NewestRuns()
 _blocks = {}
 
@@ -793,7 +799,7 @@ def evaluate(
     """
     Return the results of `neuralfoil._core.decode_outputs()` for the inputs of `INPUT_NAMES`, each
     a number, a NumPy vector, or a column of CasADi, with NeuralFoil as one block for each
-    `N_POINTS` points.
+    chunk of points, see `CHUNK_BYTES`.
     """
     from neuralfoil._arrays import _SHAPE_ERROR
 
@@ -812,10 +818,12 @@ def evaluate(
     X = cas.horzcat(*map(column, inputs))
     active = tuple(i for i, x in enumerate(inputs) if isinstance(x, cas.MX))
     model = _NeuralFoil(model_size, include_boundary_layer)
+    width = max(_matrices(model_size).first[0].shape[1], model.n_outputs)
+    n_points = min(N_POINTS, max(1, CHUNK_BYTES // (8 * width * (1 + len(active)))))
     Y = cas.vertcat(
         *[
             _get_block(model.name, False, 0, x.shape[0], model, active)(x)
-            for x in cas.vertsplit(X, N_POINTS)
+            for x in cas.vertsplit(X, n_points)
         ]
     )
     fields = OUTPUT_FIELDS if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS

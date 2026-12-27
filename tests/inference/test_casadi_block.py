@@ -187,6 +187,15 @@ def test_more_points_than_a_block():
     assert all(np.all(np.isfinite(result)) for result in results)
 
 
+def test_chunks_stay_in_the_cache():
+    """Points go into blocks whose largest arrays fit in `CHUNK_BYTES`."""
+    runs = _casadi_block.newest_runs.results
+    runs.clear()
+    compare(operating_points(100))
+    assert len(runs) > 1
+    assert all(outputs.slopes.nbytes <= _casadi_block.CHUNK_BYTES for outputs, _ in runs.values())
+
+
 def test_derivatives_in_the_model():
     """If a constraint contains a derivative, the optimizer needs third derivatives."""
     X = operating_points(3)
@@ -315,6 +324,7 @@ def test_memory(monkeypatch):
     """
     runs = _casadi_block.newest_runs.results
     _casadi_block.forget_runs()
+    monkeypatch.setattr(_casadi_block, "CHUNK_BYTES", 2**40)  # Runs of `N_POINTS` points
     n = _casadi_block.N_POINTS
     variable = cas.Opti().variable(len(NAMES) * n)
     columns = [variable[i * n : (i + 1) * n] for i in range(len(NAMES))]
