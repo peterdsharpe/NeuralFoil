@@ -136,7 +136,9 @@ Fits to measured transition give these values on the same scale:
 - **About 7 to 8.5 for smooth wings without sweep:** in flight, on smooth test sections of light airplanes' wings at Reynolds numbers of 7.6 to 12.6 million, and in quiet wind tunnels above 1 million.
 - **8.5 to 12 for laminar separation bubbles,** at lower Reynolds numbers. In such a bubble, the laminar flow separates (it no longer follows the surface) and comes back as turbulent flow.
 
-Papers on stability theory give 12 to 17 for flight, but on another scale, so don't use those numbers here. Fits to measured drag give yet other values, because XFoil's drag has errors other than transition.
+So, for a smooth wing in flight, the fits lie below the manual's values for sailplanes and motor gliders. At low Reynolds numbers, the default of 9 lies within the fitted range.
+
+Papers on stability theory give 12 to 17, but on another scale, so don't use those numbers here. Fits to measured drag give yet other values, because computed drag also differs from measured drag for reasons other than transition.
 
 At 5°, rougher air moves the transition of the NACA 4412 forward, and the drag grows:
 

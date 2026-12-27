@@ -285,13 +285,13 @@ def get_aero_from_airfoil(
             flight, on light-airplane wing gloves at Reynolds numbers of 7.6 to 12.6 million, and
             in quiet wind tunnels above 1 million. At lower Reynolds numbers, fits to laminar
             separation bubbles give 8.5 to 12. The 12 to 17 of stability-theory papers are on
-            another scale, and fits to measured drag give other values, since XFoil's drag has
-            errors other than transition. Lower values give earlier transition. This adds drag,
-            except at low Reynolds numbers, where it can shorten laminar separation bubbles.
-            At Reynolds numbers from 60,000 to 500,000, the lift slope within 3 degrees of zero
-            lift comes out 13 to 14% steeper than measured at 9, in the median (11% with
-            "xsmall"), and more on thin, lightly cambered sections. Lower values reduce that, but
-            move laminar separation bubbles ahead of where they were measured.
+            another scale, and fits to measured drag give other values, since computed drag also
+            differs from measured drag for reasons other than transition. Lower values give earlier
+            transition. This adds drag, except at low Reynolds numbers, where it can shorten
+            laminar separation bubbles. At Reynolds numbers from 60,000 to 500,000, the lift slope
+            within 3 degrees of zero lift comes out 13 to 14% steeper than measured at 9, in the
+            median (11% with "xsmall"), and more on thin, lightly cambered sections. Lower values
+            reduce that, but move laminar separation bubbles ahead of where they were measured.
         xtr_upper: Where transition is forced on the upper side, as a fraction of the chord. With
             1.0, it is natural.
         xtr_lower: Where transition is forced on the lower side, as a fraction of the chord. With
