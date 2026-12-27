@@ -544,7 +544,7 @@ async function start(live) {
   /* ---- The search for less drag ---- */
 
   function optimize() {
-    if (search) return stop(true);
+    if (search) return stop("stopped");
     remember();
     ownShape();
     const { kulfan, tilt } = state.shape;
@@ -552,6 +552,7 @@ async function start(live) {
     const before = getAero(model, kulfan, state.alpha + tilt, Re);
     search = { steps: reduceDrag(model, kulfan, state.alpha + tilt, Re), before, Re, calls: 0, ms: 0 };
     optimizeButton.textContent = "Stop";
+    status.setAttribute("aria-busy", "true"); // Screen readers wait for the result
     say("Searching…");
     update();
     requestAnimationFrame(searchFrame);
@@ -565,7 +566,7 @@ async function start(live) {
     while (!step.done && !step.value && performance.now() - begin < 8);
     search.ms += performance.now() - begin;
     search.calls = step.value?.calls ?? search.calls;
-    if (step.done) return stop(true);
+    if (step.done) return stop("done");
     if (step.value) {
       state.shape = { ...state.shape, kulfan: step.value.kulfan };
       state.alpha = step.value.alpha - state.shape.tilt; // The angle that keeps the lift
@@ -579,20 +580,24 @@ async function start(live) {
     const { kulfan, tilt } = state.shape;
     return Math.round(100 * (1 - getAero(model, kulfan, state.alpha + tilt, search.Re).CD / search.before.CD));
   };
-  /** End the search. With `tell`, say what it found, and go back if that is no better; else it no longer holds. */
-  function stop(tell = false) {
+  /**
+   * End the search. When it is "done" or "stopped" by its button, say what it found, and go back if
+   * that is no better. Else the visitor changed something, and what it found no longer holds.
+   */
+  function stop(how) {
     if (!search) return;
     const effort = `${search.calls.toLocaleString("en-US")} analyses in ${(search.ms / 1000).toFixed(1)} s`;
     const saved = saving();
-    if (tell && saved < 1) Object.assign(state, state.ghost, { ghost: null, logRe: state.logRe });
+    if (how && saved < 1) Object.assign(state, state.ghost, { ghost: null, logRe: state.logRe });
     setSliders();
-    say(!tell ? ""
-      : saved < 1 ? `No shape with less drag nearby, after ${effort}.`
+    say(!how ? ""
+      : saved < 1 ? (how === "done" ? `No shape with less drag nearby, after ${effort}.` : `Stopped before it found less drag, after ${effort}.`)
       : search.before.confidence < LOW_CONFIDENCE ? `A shape near yours that NeuralFoil is more confident about, after ${effort}. Dashed: yours.`
       : search.Re < 1e5 ? `NeuralFoil estimates ${saved}% less drag at the same lift, after ${effort}. At Reynolds numbers this low, XFoil may disagree. Dashed: where it started.`
       : `${saved}% less drag at the same lift, after ${effort}. Dashed: where it started.`);
     search = null;
     optimizeButton.textContent = "Optimize for drag";
+    status.setAttribute("aria-busy", "false");
     update();
   }
   optimizeButton.addEventListener("click", optimize);
