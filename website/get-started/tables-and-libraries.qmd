@@ -261,11 +261,21 @@ print(f"At 5°: {float(slope(5)):.5f} per degree")
 
 This is the same number as JAX found.
 
+In an `Opti`, NeuralFoil is one block that computes its derivatives with NumPy, which makes the second derivatives of an optimizer several times faster. CasADi can't compile such a block: with `jit=True`, or with the C code of `to_function(...).generate()`, compiling fails, and a function saved with `serialize()` can't be loaded. AeroSandbox 4.4 and later turn `jit` off by themselves. To compile NeuralFoil anyway, build it from plain symbols, as above, and call that function with the variables of the `Opti`:
+
+```python
+CL = ca.Function("CL", [alpha], [nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CL"]])
+opti = ca.Opti()
+angle = opti.variable()
+opti.subject_to(CL(angle) == 0.8)  # NeuralFoil's graph, which CasADi can compile
+```
+
 For flaps, angles far beyond stall, and flow near or above the speed of sound, AeroSandbox has its own method around NeuralFoil: `asb.Airfoil("naca4412").get_aero_from_neuralfoil(...)`. [Limits](../guides/limits.qmd) shows it.
 
 ## What does not work
 
 - **NumPy finds no derivatives by itself.** Use one of the other three libraries, or the complex-step method: with a tiny imaginary part, `alpha=5 + 1e-20j`, the slope of the drag is `aero["CD"].imag / 1e-20`. It works for all inputs except coordinates.
+- **CasADi can't compile NeuralFoil in an `Opti`.** `jit=True`, `to_function(...).generate()` and loading a `serialize()`d function fail there. Use plain symbols for these: see [above](#casadi-and-aerosandbox).
 - **CasADi has no tables.** An input is one value or one column of cases. The points of an airfoil can't be symbols either: use [Kulfan parameters](../get-started/inputs-and-outputs.qmd#kulfan-parameters) for the shape.
 - **Options are fixed in a compiled function.** The airfoil's name, `model_size` and `include_boundary_layer` can't be its inputs: write them inside it, as above.
 - **A new shape compiles again.** If you change the number of cases in each call, `jax.jit` and often `torch.compile` start over.

@@ -7,6 +7,12 @@ still. So for inputs that depend on the variables or parameters of a ``casadi.Op
 keep NeuralFoil's own graph, so that users can still expand their functions to SX, generate C code,
 and save them, which CasADi cannot do with a Callback.
 
+So in an Opti, CasADi cannot compile a problem with NeuralFoil: ``jit=True`` and the C code of
+``opti.to_function(...).generate()`` fail when they are compiled, and a function from
+``serialize()`` cannot be loaded. AeroSandbox 4.4 and later turn ``jit`` off by themselves. For
+NeuralFoil's graph instead, build it from plain ``casadi.MX`` symbols in place of the Opti's
+variables, as a ``casadi.Function``, and call that function with the variables.
+
 The computation is written as steps on a recorder ``s``, which computes each variable with its
 slopes along the active inputs, and records the steps for the Hessian (``_Sweep``). The steps use
 only the recorder's primitives: ``s.input``, ``s.linear``, ``s.elementwise`` (with the first, second
