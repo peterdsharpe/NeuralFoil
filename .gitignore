@@ -15,6 +15,7 @@ dist/
 # Training data and run artifacts
 *.csv
 !/studies/poststall/*.csv
+!/website/*.csv
 *.parquet
 *.inprogress
 *.pth
