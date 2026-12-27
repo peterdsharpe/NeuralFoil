@@ -240,6 +240,42 @@ def test_nan():
     np.testing.assert_array_equal(is_good[_spec.OUTPUT_SLICES["CD",].start], [0, 0, 0, 1])
 
 
+@pytest.mark.parametrize("include_boundary_layer", [False, True], ids=["scalars", "with BL"])
+def test_outputs_that_overflow(include_boundary_layer):
+    """
+    At extreme Kulfan weights, CD overflows to inf, and so do momentum thicknesses and shape
+    factors, with slopes of inf. If nobody reads them, the derivatives of the other outputs stay
+    those of the graph, where an output that nobody reads adds nothing (not 0 * inf = NaN).
+    """
+    results = []
+    for opti in (True, False):
+        z = symbols(opti)(2)
+        kulfan = {"upper_weights": np.full(8, 1e4), "lower_weights": np.full(8, -1e4)}
+        outputs = nf.get_aero_from_kulfan_parameters(
+            {**kulfan, "leading_edge_weight": z[1], "TE_thickness": 0.0},
+            alpha=z[0],
+            Re=1e6,
+            model_size="xsmall",
+            include_boundary_layer=include_boundary_layer,
+        )
+        objective = outputs["CL"] + outputs["analysis_confidence"]
+        derivatives = [objective, cas.gradient(objective, z), cas.hessian(objective, z)[0]]
+        fields = _spec.SCHEMA.outputs if include_boundary_layer else []
+        unread = [
+            _spec.get_key_path(outputs, f.key_path)
+            for f in fields
+            if f.key_path[-1] != "ue_over_vinf"
+        ]
+        function = cas.Function("f", [z], [outputs["CD"], cas.veccat(0, *unread), *derivatives])
+        assert uses_block(function) == opti
+        results.append([np.array(y) for y in function([3.0, 0.1])])
+    (CD, boundary_layer, *block), (_, _, *graph) = results
+    assert np.isinf(CD) and (not include_boundary_layer or np.any(np.isinf(boundary_layer)))
+    for result, expected in zip(block, graph, strict=True):
+        assert np.all(np.isfinite(expected))
+        np.testing.assert_allclose(result, expected, rtol=1e-6, atol=1e-12)
+
+
 def test_many_points(monkeypatch):
     """
     Many points go into several blocks, and their Hessians also work after the memory for them was

@@ -139,6 +139,15 @@ def _multiply(x: np.ndarray, W: np.ndarray) -> np.ndarray:
     return result.reshape(*x.shape[:-1], x.shape[-1] // n_in * n_out)
 
 
+def _times(g, a):
+    """
+    Return g * a, but 0 where the sensitivity g is 0, as in CasADi's graph, where an output that
+    nobody reads adds nothing. So, an output that overflows to inf, such as CD, does not make NaN
+    of the derivatives of the others.
+    """
+    return np.where(g == 0, 0.0, g * a)
+
+
 class _Variable(NamedTuple):
     """Values [point, entry] in a `_Sweep`, with their slopes [point, input, entry]."""
 
@@ -187,7 +196,7 @@ class _Sweep:
         return self._add(
             y,
             x.slopes * dy[:, None],
-            lambda g: [(i, g * dy)],
+            lambda g: [(i, _times(g, dy))],
             [(ddy, x.slopes, x.slopes)],
             kept=(dy, ddy),
         )
@@ -206,7 +215,7 @@ class _Sweep:
         return self._add(
             x.value * y.value,
             x.slopes * y.value[:, None] + y.slopes * x.value[:, None],
-            lambda g: [(x.index, g * y.value), (y.index, g * x.value)],
+            lambda g: [(x.index, _times(g, y.value)), (y.index, _times(g, x.value))],
             [(1.0, x.slopes, y.slopes), (1.0, y.slopes, x.slopes)],
         )
 
@@ -227,7 +236,12 @@ class _Sweep:
             for i, g_i in pull_back(g):
                 sensitivities[i] = sensitivities[i] + g_i
             for c, dx, dy in curvatures:
-                H = H + np.vecdot(((g * c)[:, None] * dx)[:, :, None], dy[:, None])
+                w = _times(g, c)[:, None]
+                term = np.vecdot((w * dx)[:, :, None], dy[:, None])
+                if not np.all(np.isfinite(term)):  # Rare, so that the rest need no copies
+                    dy = np.where(w == 0, 0.0, dy)  # So that w * dx * dy is 0 where w is 0
+                    term = np.vecdot(_times(w, dx)[:, :, None], dy[:, None])
+                H = H + term
         return H
 
 
@@ -832,6 +846,8 @@ class _Block(cas.Callback):
                     newest_runs.drop_sweep(bytes(arg[0]), *self.key)
                     result[:, active] = np.einsum("nij,djn->din", H, dX)
                     g = read(6, n_outputs)  # From here on, the changes of g
+                is_read = np.any(g != 0, axis=0).T[:, None, :]  # [point, 1, output]
+                J = np.where(is_read, J, 0.0)  # Outputs that nobody reads add nothing, see _times()
                 result[:, active] += np.einsum("nio,don->din", J, g)
             elif self.n_directions > 0:
                 result = np.einsum("nio,din->don", J, read(2, n_inputs)[:, active])
