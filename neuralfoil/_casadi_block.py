@@ -25,6 +25,10 @@ calls the same steps with its own recorders, and adds its own outputs on the sam
 - ``decode_outputs(s, latent, inputs, model_size) -> Outputs``: the physical outputs;
 - ``graph(columns, model_size, ...)``: the same outputs as NeuralFoil's own graph of CasADi.
 
+AeroSandbox 5.0 calls these steps while NeuralFoil's version is below 0.5, and NeuralFoil's public
+functions from 0.5 on. So keep the recorder's primitives and the steps' signatures through all of
+0.4.x, and change them only in 0.5.
+
 Everything comes from NeuralFoil's loaded network, so it holds for each size and for any trained
 network. The tests hold values and derivatives equal to those of CasADi's own graph.
 """
