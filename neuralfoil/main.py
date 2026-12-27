@@ -335,7 +335,8 @@ def get_aero_from_airfoil(
               for shapes whose sides cross by more than 0.1% of the chord: to 1/2 for a crossing of
               1.15% at one of the points where it is checked (the 32 stations of the boundary layer
               and 5 more toward the leading edge, from x/c = 1/2048), and to about 0.02 for one of
-              up to 2.8% over a third of the chord.
+              up to 2.8% over a third of the chord. Shallower crossings barely lower it, so to keep
+              an optimizer away from crossings, constrain the local thickness.
             - "CL": Lift coefficient.
             - "CD": Drag coefficient.
             - "CM": Moment coefficient about the point (0.25, 0) of the coordinates, positive nose up.

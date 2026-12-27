@@ -331,7 +331,7 @@ NeuralFoil computes a slice of an endless, straight wing. A real wing loses lift
 
 ## What the confidence means {#confidence}
 
-During training, the network learned one more thing for each case: whether XFoil found a solution. `analysis_confidence` is, roughly, how likely this is, lowered for inputs far from the training data and for Mach numbers above 0.7. It also falls for shapes whose sides cross, which XFoil can't analyze: to 1/2 where they cross by 1.15% of the chord at one point, and to about 0.02 where they cross by up to 2.8% over a third of the chord. It falls slowly enough to keep a slope, so that an optimizer that starts from such a shape finds its way back. It is not an estimate of the error.
+During training, the network learned one more thing for each case: whether XFoil found a solution. `analysis_confidence` is, roughly, how likely this is, lowered for inputs far from the training data and for Mach numbers above 0.7. It also falls for shapes whose sides cross, which XFoil can't analyze: to 1/2 where they cross by 1.15% of the chord at one point, and to about 0.02 where they cross by up to 2.8% over a third of the chord. It falls slowly enough to keep a slope back toward shapes that don't cross, but crossings of a few tenths of a percent barely lower it: to keep an optimizer away from crossings, constrain the local thickness. It is not an estimate of the error.
 
 | It warns you about | It misses |
 |---|---|
