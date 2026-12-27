@@ -37,12 +37,12 @@ export function getAero(model, kulfan, alpha, Re, options = {}) {
   const cosine = Math.cos(alpha * degrees);
   const x = Float64Array.of(
     ...kulfan.slice(0, 17),
-    kulfan[17] * s.TE_THICKNESS_SCALE,
+    limit(kulfan[17] * s.TE_THICKNESS_SCALE, s.LIMIT_WIDTH, 0),
     Math.sin(2 * alpha * degrees), cosine, 1 - cosine ** 2,
     (Math.log(Re) - s.LN_RE_CENTER) / s.LN_RE_SCALE,
     mach,
-    (nCrit - s.N_CRIT_CENTER) / s.N_CRIT_SCALE,
-    xtrUpper, xtrLower,
+    limit((nCrit - s.N_CRIT_CENTER) / s.N_CRIT_SCALE, s.LIMIT_WIDTH, -s.N_CRIT_CENTER / s.N_CRIT_SCALE),
+    limit(xtrUpper, s.LIMIT_WIDTH, 0, 1), limit(xtrLower, s.LIMIT_WIDTH, 0, 1),
   );
 
   // The average over the airfoil and its mirror image, which makes the symmetry exact
@@ -54,15 +54,16 @@ export function getAero(model, kulfan, alpha, Re, options = {}) {
   const [indices, signs] = model.outputFlip;
   for (let i = 0; i < nOutputs; i++) y[i] = (y[i] + signs[i] * other[indices[i]]) / 2;
 
-  // Less confidence far away from the training data
+  // Less confidence far away from the training data, and where the sides cross
   const distance = squaredDistance(model, x) + squaredDistance(model, mirrored);
   const excessMach = Math.max(mach - s.MAX_MACH, 0) / s.MACH_STANDARD_DEVIATION;
+  const factor = Math.exp(-(excessMach ** 2)) * crossingFactor(s, x);
   const aero = {
-    confidence: Math.exp(-(excessMach ** 2)) / (1 + Math.exp(distance / (4 * x.length) - y[0])),
+    confidence: factor / (1 + Math.exp(distance / (4 * x.length) - y[0])),
     CL: y[1] / s.CL_SCALE,
     CD: Math.exp((y[2] - s.LN_CD_SHIFT) * s.LN_CD_SCALE),
     CM: y[3] / s.CM_SCALE,
-    transition: [y[4], y[5]].map((value) => Math.min(Math.max(value, 0), 1)),
+    transition: [y[4], y[5]].map((value) => limit(value, s.LIMIT_WIDTH, 0, 1, true)),
   };
   if (!boundaryLayer) return aero;
 
@@ -74,6 +75,38 @@ export function getAero(model, kulfan, alpha, Re, options = {}) {
     profile(side, 0).map((value, i) =>
       (10 ** value - s.RET_OFFSET) / (Math.hypot(aero.ue_over_vinf[side][i], model.thetaFloor) * Re)));
   return aero;
+}
+
+/**
+ * `neuralfoil._core.limit()`: x within [lower, upper], joined by a cubic over `width` so that the
+ * slopes stay continuous. Inputs blend outside the limit, the transition outputs inside it.
+ */
+function limit(x, width, lower, upper, inside = false) {
+  const atLeast = (x, lower) => {
+    const u = x - lower;
+    if (inside) return u >= width ? x : u < 0 ? lower : lower + u * u * (2 / width - u / width ** 2);
+    return u >= 0 ? x : u < -width ? lower : lower + (u * (u + width) ** 2) / width ** 2;
+  };
+  if (lower !== undefined) x = atLeast(x, lower);
+  if (upper !== undefined) x = -atLeast(-x, -upper);
+  return x;
+}
+
+const BINOMIALS = [1, 7, 21, 35, 35, 21, 7, 1];
+
+/** `neuralfoil._core.crossing_factor()`: below 1 where the sides cross, from the network's inputs */
+function crossingFactor(s, x) {
+  let excess = 0;
+  for (let i = 0; i < 32; i++) {
+    const station = (i + 0.5) / 32; // Those of the boundary layer
+    let shapes = 0;
+    for (let j = 0; j < 8; j++) {
+      shapes += BINOMIALS[j] * station ** j * (1 - station) ** (7 - j) * (x[j] - x[8 + j]);
+    }
+    const thickness = Math.sqrt(station) * (1 - station) * shapes + (station * x[17]) / s.TE_THICKNESS_SCALE;
+    if (thickness + s.CROSSING_TOLERANCE < 0) excess += (thickness + s.CROSSING_TOLERANCE) ** 2;
+  }
+  return Math.exp(-excess / s.CROSSING_STANDARD_DEVIATION ** 2);
 }
 
 /** The residual network */
