@@ -160,6 +160,15 @@ def test_numeric_casadi_values_match_numpy(name):
             np.testing.assert_array_equal(aero[key], expected[key])
 
 
+def test_numeric_casadi_coordinates_match_numpy():
+    coordinates = asb.Airfoil("naca4412").coordinates
+    expected = nf.get_aero_from_coordinates(coordinates, alpha=2.0, Re=RE, model_size=MODEL_SIZE)
+    for value in (casadi.DM(coordinates), casadi.DM(coordinates.T), [casadi.DM(coordinates)] * 2):
+        aero = nf.get_aero_from_coordinates(value, alpha=2.0, Re=RE, model_size=MODEL_SIZE)
+        for key in ("CL", "CD", "CM"):
+            np.testing.assert_allclose(aero[key], expected[key], rtol=1e-12)
+
+
 def test_kulfan_airfoil_with_symbolic_weights():
     weights = casadi.MX.sym("weights", 8)
     airfoil = asb.KulfanAirfoil(**KULFAN | {"upper_weights": weights})
