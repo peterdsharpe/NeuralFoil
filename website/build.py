@@ -11,7 +11,7 @@ Great Docs builds the site from website/great-docs.yml. This script does what it
   the one from PyPI. Only the API reference describes the code of this repository.
 * It writes the network for the live airfoil on the front page, and checks its JavaScript and its search for less
   drag against Python.
-* It copies the figures that the README shows, too.
+* It copies the figures that the README shows, too, and draws the one of accuracy with the installed NeuralFoil.
 * It runs pages again if the version of NeuralFoil or AeroSandbox has changed, not only if the page has.
 * It lets links to files on GitHub lead to the version that the site shows, given by the environment variable REF.
 """
@@ -26,9 +26,17 @@ import sys
 from importlib.metadata import version
 from pathlib import Path
 
+import aerosandbox as asb
+import matplotlib
 import nbformat
+import numpy as np
+import pandas as pd
 import yaml
+from matplotlib.figure import Figure
+from matplotlib.ticker import FixedLocator, NullLocator
 from nbclient import NotebookClient
+
+import neuralfoil as nf
 
 WEBSITE = Path(__file__).resolve().parent
 REPOSITORY = WEBSITE.parent
@@ -56,11 +64,67 @@ def copy_figures():
     """The figures that are in the repository for its README, or for the paper."""
     FIGURES.mkdir(exist_ok=True)
     for figure in (
-        "benchmarking/neuralfoil_point_comparison.svg",
         "media/kulfan_parameterization_illustration.svg",
         "studies/speed_vs_xfoil_at_constant_accuracy/speed_vs_accuracy_tradeoff.svg",
     ):
         shutil.copy(REPOSITORY / figure, FIGURES)
+
+
+def draw_accuracy_figure():
+    """Lift against drag of HALE_03, an airfoil not in the training data, with XFoil's results."""
+    card, ink, gray, blue, orange = "#f5f7fa", "#1f2933", "#5f6b76", "#0f6bd0", "#c97a00"
+    style = {  # As in the tutorials
+        "figure.facecolor": card,
+        "savefig.facecolor": card,
+        "axes.facecolor": card,
+        "axes.edgecolor": gray,
+        "axes.labelcolor": ink,
+        "axes.spines.top": False,
+        "axes.spines.right": False,
+        "xtick.color": gray,
+        "ytick.color": gray,
+        "text.color": ink,
+        "font.size": 13,
+        "mathtext.fontset": "dejavusans",
+        "svg.fonttype": "path",
+        "svg.hashsalt": "neuralfoil",  # The same file for the same figure
+    }
+    shape = REPOSITORY / "benchmarking/assets/hale_03mod.dat"
+    airfoil = asb.Airfoil(coordinates=shape).to_kulfan_airfoil()
+    xfoil = pd.read_csv(WEBSITE / "hale_03_xfoil.csv", comment="#")
+    labels = {
+        1e4: "10,000",
+        8e4: "80,000",
+        2e5: "200,000",
+        1e6: "1 million",
+        1e8: "Re = 100 million",
+    }
+    with matplotlib.rc_context(style):
+        fig = Figure(figsize=(5.2, 4), layout="constrained")
+        ax = fig.add_subplot()
+        for Re, label in labels.items():
+            points = xfoil[xfoil["Re"] == Re]
+            alpha = np.linspace(points["alpha"].min(), points["alpha"].max(), 200)
+            aero = nf.get_aero_from_airfoil(airfoil, alpha=alpha, Re=Re, model_size="large")
+            ax.plot(aero["CD"], aero["CL"], color=blue, lw=2, zorder=3)
+            ax.plot(points["CD"], points["CL"], "o", color=orange, ms=3.5, zorder=2)
+            end = np.argmax(aero["CD"]) if Re == 8e4 else -1  # Else 80,000 meets 200,000
+            ax.text(1.08 * aero["CD"][end], aero["CL"][end], label, va="center", fontsize=11)
+        ax.text(0.03, 0.11, "lines: NeuralFoil, “large”", color=blue, transform=ax.transAxes)
+        ax.text(0.03, 0.03, "dots: XFoil", color=orange, transform=ax.transAxes)
+        ax.set_xscale("log")
+        ticks = [0.003, 0.005, 0.01, 0.02, 0.05, 0.1]
+        ax.xaxis.set_major_locator(FixedLocator(ticks))
+        ax.xaxis.set_minor_locator(NullLocator())
+        ax.set_xticklabels([f"{tick:g}" for tick in ticks])
+        ax.set(xlabel="Drag coefficient $C_D$ (log scale)", ylabel="Lift coefficient $C_L$")
+        ax.set_ylim(-0.9, 2.35)
+        inset = ax.inset_axes([0.73, 0.9, 0.26, 0.1])
+        inset.fill(airfoil.x(), airfoil.y(), color=gray, alpha=0.35, lw=0)
+        inset.text(0.5, -0.03, "HALE_03", color=gray, ha="center", va="top", fontsize=10)
+        inset.set_aspect("equal")
+        inset.axis("off")
+        fig.savefig(FIGURES / "neuralfoil_point_comparison.svg", metadata={"Date": None})
 
 
 def write_live_airfoil():
@@ -170,6 +234,7 @@ def pin_links(site):
 if __name__ == "__main__":
     set_up_environment()
     copy_figures()
+    draw_accuracy_figure()
     write_live_airfoil()
     forget_old_results()
     write_tutorials()

@@ -101,7 +101,7 @@ With JAX and PyTorch, this also works for every point of the shape, so an optimi
 :::::
 
 ::::: {}
-![Lift against drag for an airfoil that was not in the training data, at five Reynolds numbers. The dotted lines are XFoil, and the others are two sizes of NeuralFoil (NF). They differ most where the flow is most delicate, at a Reynolds number of 80,000.](figures/neuralfoil_point_comparison.svg){fig-alt="Lift coefficient against drag coefficient at five Reynolds numbers. The lines of NeuralFoil and XFoil lie on top of each other, except at a Reynolds number of 80,000."}
+![Lift against drag for an airfoil that was not in the training data, at five Reynolds numbers, computed. The lines are NeuralFoil with its default size, “large”, and the dots are XFoil. They differ most where the flow is most delicate, at a Reynolds number of 80,000.](figures/neuralfoil_point_comparison.svg){fig-alt="Lift coefficient against drag coefficient at five Reynolds numbers. The lines of NeuralFoil go through the dots of XFoil, except in places at a Reynolds number of 80,000."}
 :::::
 ::::::
 
