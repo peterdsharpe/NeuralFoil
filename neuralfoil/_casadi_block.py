@@ -607,10 +607,13 @@ class _NewestRuns(threading.local):
 
     def _free_memory(self):
         """
-        While all runs take more than `MAX_BYTES`, free the sweeps from the oldest run on, and then
-        whole runs. The newest run stays. Without their sweeps, runs still give values and slopes.
+        Keep the newest `MAX_RUNS` runs. While they take more than `MAX_BYTES`, free the sweeps from
+        the oldest run on, and then whole runs. The newest run stays. Without their sweeps, runs
+        still give values and slopes.
         """
         results = self.results
+        while len(results) > MAX_RUNS:
+            results.pop(next(iter(results)))
         nbytes = sum(map(_nbytes, results.values()))
         for key in list(results)[:-1]:
             outputs, sweep = results[key]
@@ -636,6 +639,8 @@ def forget_runs() -> None:
 
 # The most memory that the newest runs of each thread keep, unless the newest alone takes more
 MAX_BYTES = 5e8
+# and the most runs: many small runs would also take memory that `_nbytes()` doesn't count
+MAX_RUNS = 400
 newest_runs = _NewestRuns()
 _blocks = {}
 

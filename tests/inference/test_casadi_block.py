@@ -309,8 +309,8 @@ def test_blocks_are_shared():
 
 def test_memory(monkeypatch):
     """
-    The newest runs of a thread take at most `MAX_BYTES` in all: older runs lose their sweeps
-    first, and then whole runs go. A run frees its sweep after its Hessian, and `forget_runs()`
+    The newest runs of a thread take at most `MAX_BYTES` in all, and are at most `MAX_RUNS`: older
+    runs lose their sweeps first, and then whole runs go. A run frees its sweep after its Hessian, and `forget_runs()`
     frees them all.
     """
     runs = _casadi_block.newest_runs.results
@@ -332,6 +332,10 @@ def test_memory(monkeypatch):
     values(X.ravel() * 2)
     assert len(runs) == 3
     assert sum(map(_casadi_block._nbytes, runs.values())) <= _casadi_block.MAX_BYTES
+
+    monkeypatch.setattr(_casadi_block, "MAX_RUNS", 2)
+    values(X.ravel() * 3)
+    assert len(runs) == 2
 
     differentiate(operating_points(3), range(len(NAMES)))
     assert all(sweep is None for _, sweep in list(runs.values())[-1:])  # Freed after the Hessian
