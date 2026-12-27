@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 import neuralfoil as nf
-from neuralfoil import _spec
+from neuralfoil import _core, _spec
 from neuralfoil._geometry import fit_kulfan_parameters
 from neuralfoil.main import _find_airfoil, _load_model
 
@@ -87,7 +87,11 @@ write(
         "thetaFloor": model.theta_denominator_floor,
         "inputFlip": [_spec.INPUT_FLIP.indices.tolist(), _spec.INPUT_FLIP.signs.tolist()],
         "outputFlip": [_spec.OUTPUT_FLIP.indices.tolist(), _spec.OUTPUT_FLIP.signs.tolist()],
-        "spec": {key: value for key, value in vars(_spec).items() if isinstance(value, float)},
+        "spec": {key: value for key, value in vars(_spec).items() if isinstance(value, float)}
+        | {
+            key: getattr(_core, key)
+            for key in ("LIMIT_WIDTH", "CROSSING_TOLERANCE", "CROSSING_STANDARD_DEVIATION")
+        },
         "airfoils": airfoils,
     },
 )
