@@ -295,7 +295,7 @@ for place, CD in zip(places, aero["CD"]):
 
 The same holds for forced transition before the leading edge, a negative `n_crit`, and a trailing edge with negative thickness.
 
-**How you notice.** The results stop changing, and their derivatives are zero, which can stop an optimizer. Just beyond the limit (within 0.01 chords for a transition, 0.045 for `n_crit` and 0.0002 for the thickness), they fall smoothly to zero, so that they stay continuous. **What to do:** keep your variables inside the limits, with bounds.
+**How you notice.** The results stop changing, and their derivatives are zero, which can stop an optimizer. Just beyond the limit (within 0.01 chords for a transition, 0.045 for `n_crit` and 0.0002 for the thickness), the derivatives fall smoothly to zero, so that they stay continuous. **What to do:** keep your variables inside the limits, with bounds.
 
 ## Polars at very fine steps {#wiggles}
 
