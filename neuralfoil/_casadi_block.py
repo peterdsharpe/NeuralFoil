@@ -70,6 +70,9 @@ _H = np.r_[
 # The most points in one block. With more, arrays can exceed 32 MB. Then, Linux provides new memory
 # for each of them, which takes longer than the computation.
 N_POINTS = 300
+# and the most memory of the largest arrays of a run, [point, 1 + active input, width]: with fewer
+# points, they stay in the cache of a core, so each point costs less
+CHUNK_BYTES = 2**21
 
 
 class Variable(Protocol):
@@ -584,6 +587,8 @@ class _NewestRuns(threading.local):
 
     def __init__(self):
         self.results = {}
+        self.sweeps = {}  # The keys of the runs that keep their sweeps, from the oldest to the newest
+        self.nbytes = 0  # Of the results with their inputs, so that no new run sums them all
 
     def get(self, X: bytes, n: int, model, active, needs_sweep=False) -> tuple:
         """
@@ -594,16 +599,31 @@ class _NewestRuns(threading.local):
         result = self.results.get(key)
         if result is None or (needs_sweep and result[1] is None):
             result = model.run(X, n, active)
-            self.results.pop(key, None)
-            self.results[key] = result
+            self._pop(key)
+            self.results[key], self.sweeps[key] = result, None
+            self.nbytes += len(X) + _nbytes(result)
             self._free_memory()
         return result
 
     def drop_sweep(self, X: bytes, n: int, model, active):
         """Free the sweep of a run, after its Hessian: the optimizer asks for one at each point."""
         key = X, n, model, active
+        if key in self.sweeps:
+            del self.sweeps[key]
+            outputs, sweep = self.results[key]
+            self.results[key] = outputs, None
+            self.nbytes -= sweep.nbytes
+
+    def _pop(self, key):
+        """Forget a run, if there is one."""
         if key in self.results:
-            self.results[key] = self.results[key][0], None
+            self.sweeps.pop(key, None)
+            self.nbytes -= len(key[0]) + _nbytes(self.results.pop(key))
+
+    def clear(self):
+        self.results.clear()
+        self.sweeps.clear()
+        self.nbytes = 0
 
     def _free_memory(self):
         """
@@ -611,19 +631,14 @@ class _NewestRuns(threading.local):
         the oldest run on, and then whole runs. The newest run stays. Without their sweeps, runs
         still give values and slopes.
         """
-        results = self.results
+        results, sweeps = self.results, self.sweeps
         while len(results) > MAX_RUNS:
-            results.pop(next(iter(results)))
-        nbytes = sum(map(_nbytes, results.values()))
-        for key in list(results)[:-1]:
-            outputs, sweep = results[key]
-            if nbytes <= MAX_BYTES:
-                return
-            if sweep is not None:
-                nbytes -= sweep.nbytes
-                results[key] = outputs, None
-        while nbytes > MAX_BYTES and len(results) > 1:
-            nbytes -= _nbytes(results.pop(next(iter(results))))
+            self._pop(next(iter(results)))
+        newest = next(reversed(results))
+        while self.nbytes > MAX_BYTES and next(iter(sweeps)) is not newest:
+            self.drop_sweep(*next(iter(sweeps)))
+        while self.nbytes > MAX_BYTES and len(results) > 1:
+            self._pop(next(iter(results)))
 
 
 def _nbytes(run: tuple) -> int:
@@ -634,13 +649,15 @@ def _nbytes(run: tuple) -> int:
 
 def forget_runs() -> None:
     """Free the memory of the newest runs of the calling thread, such as after an optimization."""
-    newest_runs.results.clear()
+    newest_runs.clear()
 
 
-# The most memory that the newest runs of each thread keep, unless the newest alone takes more
+# The most memory that the newest runs of each thread keep, with their inputs, unless the newest
+# alone takes more
 MAX_BYTES = 5e8
-# and the most runs: many small runs would also take memory that `_nbytes()` doesn't count
-MAX_RUNS = 400
+# and the most runs: each also takes some memory that `_nbytes()` doesn't count. One iteration of
+# an optimizer needs all of its runs, which can be many, as a run can have as few as 13 points.
+MAX_RUNS = 4000
 newest_runs = _NewestRuns()
 _blocks = {}
 
@@ -793,7 +810,7 @@ def evaluate(
     """
     Return the results of `neuralfoil._core.decode_outputs()` for the inputs of `INPUT_NAMES`, each
     a number, a NumPy vector, or a column of CasADi, with NeuralFoil as one block for each
-    `N_POINTS` points.
+    chunk of points, see `CHUNK_BYTES`.
     """
     from neuralfoil._arrays import _SHAPE_ERROR
 
@@ -812,10 +829,12 @@ def evaluate(
     X = cas.horzcat(*map(column, inputs))
     active = tuple(i for i, x in enumerate(inputs) if isinstance(x, cas.MX))
     model = _NeuralFoil(model_size, include_boundary_layer)
+    width = max(_matrices(model_size).first[0].shape[1], model.n_outputs)
+    n_points = min(N_POINTS, max(1, CHUNK_BYTES // (8 * width * (1 + len(active)))))
     Y = cas.vertcat(
         *[
             _get_block(model.name, False, 0, x.shape[0], model, active)(x)
-            for x in cas.vertsplit(X, N_POINTS)
+            for x in cas.vertsplit(X, n_points)
         ]
     )
     fields = OUTPUT_FIELDS if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS

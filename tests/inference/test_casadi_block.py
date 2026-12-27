@@ -187,6 +187,15 @@ def test_more_points_than_a_block():
     assert all(np.all(np.isfinite(result)) for result in results)
 
 
+def test_chunks_stay_in_the_cache():
+    """Points go into blocks whose largest arrays fit in `CHUNK_BYTES`."""
+    runs = _casadi_block.newest_runs.results
+    _casadi_block.forget_runs()
+    compare(operating_points(100))
+    assert len(runs) > 1
+    assert all(outputs.slopes.nbytes <= _casadi_block.CHUNK_BYTES for outputs, _ in runs.values())
+
+
 def test_derivatives_in_the_model():
     """If a constraint contains a derivative, the optimizer needs third derivatives."""
     X = operating_points(3)
@@ -240,10 +249,11 @@ def test_many_points(monkeypatch):
     X = operating_points(12)
     expected = compare(X)
     runs = _casadi_block.newest_runs.results
-    runs.clear()
+    _casadi_block.forget_runs()
     _, function = differentiate(X, range(len(NAMES)))
     assert [n for _, n, *_ in runs] == [5, 5, 2]
-    runs.update({key: (outputs, None) for key, (outputs, _) in runs.items()})
+    for key in list(runs):
+        _casadi_block.newest_runs.drop_sweep(*key)
     for result, expected_result in zip(function(X.ravel()), expected, strict=True):
         np.testing.assert_array_equal(result, expected_result)
 
@@ -315,6 +325,7 @@ def test_memory(monkeypatch):
     """
     runs = _casadi_block.newest_runs.results
     _casadi_block.forget_runs()
+    monkeypatch.setattr(_casadi_block, "CHUNK_BYTES", 2**40)  # Runs of `N_POINTS` points
     n = _casadi_block.N_POINTS
     variable = cas.Opti().variable(len(NAMES) * n)
     columns = [variable[i * n : (i + 1) * n] for i in range(len(NAMES))]
@@ -341,6 +352,33 @@ def test_memory(monkeypatch):
     assert all(sweep is None for _, sweep in list(runs.values())[-1:])  # Freed after the Hessian
     _casadi_block.forget_runs()
     assert not runs
+
+
+def test_memory_total(monkeypatch):
+    """The newest runs keep the total of their memory as runs come, go, and lose their sweeps."""
+    runs, model = _casadi_block._NewestRuns(), _casadi_block._NeuralFoil("xsmall", False)
+    inputs = [operating_points(n, seed=n).tobytes() for n in (2, 3, 4, 5, 6)]
+
+    def get(i, needs_sweep=False):
+        runs.get(inputs[i], i + 2, model, (18, 19), needs_sweep)
+        total = sum(len(X) + _casadi_block._nbytes(run) for (X, *_), run in runs.results.items())
+        assert runs.nbytes == total
+        assert list(runs.sweeps) == [key for key, (_, sweep) in runs.results.items() if sweep]
+
+    for i in range(3):
+        get(i)
+    get(0)  # Reused
+    runs.drop_sweep(inputs[1], 3, model, (18, 19))
+    get(1)
+    get(1, needs_sweep=True)  # Run again
+    monkeypatch.setattr(_casadi_block, "MAX_RUNS", 3)
+    get(3)  # Evicts the oldest run
+    assert len(runs.results) == 3
+    monkeypatch.setattr(_casadi_block, "MAX_BYTES", 1)
+    get(4)  # Frees the sweeps, then the runs, except the newest
+    assert len(runs.results) == 1
+    runs.clear()
+    assert runs.nbytes == 0 and not runs.sweeps
 
 
 def test_functions_of_users():
