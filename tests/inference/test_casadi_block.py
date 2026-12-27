@@ -268,8 +268,7 @@ def test_optimization(monkeypatch):
         assert iterations == expected_iterations
 
 
-def test_memory():
-    """Problems share their blocks, and the newest runs are limited."""
+def test_blocks_are_shared():
     for i in range(3):
         opti, *_ = make_problem()
         opti.solver("ipopt", {"print_time": False}, {"print_level": 0})
@@ -277,9 +276,38 @@ def test_memory():
         if i == 0:
             n_blocks = len(_casadi_block._blocks)
     assert len(_casadi_block._blocks) == n_blocks
+
+
+def test_memory(monkeypatch):
+    """
+    The newest runs of a thread take at most `MAX_BYTES` in all: older runs lose their sweeps
+    first, and then whole runs go. A run frees its sweep after its Hessian, and `forget_runs()`
+    frees them all.
+    """
     runs = _casadi_block.newest_runs.results
-    assert len(runs) <= 400
-    assert sum(sweep.nbytes for _, sweep in runs.values() if sweep) <= 5e8
+    _casadi_block.forget_runs()
+    n = _casadi_block.N_POINTS
+    variable = cas.Opti().variable(len(NAMES) * n)
+    columns = [variable[i * n : (i + 1) * n] for i in range(len(NAMES))]
+    values = cas.Function("values", [variable], [aero(columns, "xsmall", True)])
+    X, n_calls = operating_points(n), 8
+    for i in range(n_calls):
+        values(X.ravel() * (1 + 1e-3 * i))  # Each run of 300 points takes about 200 MB
+    assert len(runs) == n_calls
+    assert sum(map(_casadi_block._nbytes, runs.values())) <= _casadi_block.MAX_BYTES
+    sweeps = [sweep for _, sweep in runs.values()]
+    assert sweeps[0] is None and sweeps[-1] is not None
+
+    without, *_, with_sweep = map(_casadi_block._nbytes, runs.values())
+    monkeypatch.setattr(_casadi_block, "MAX_BYTES", with_sweep + 2.5 * without)
+    values(X.ravel() * 2)
+    assert len(runs) == 3
+    assert sum(map(_casadi_block._nbytes, runs.values())) <= _casadi_block.MAX_BYTES
+
+    differentiate(operating_points(3), range(len(NAMES)))
+    assert all(sweep is None for _, sweep in list(runs.values())[-1:])  # Freed after the Hessian
+    _casadi_block.forget_runs()
+    assert not runs
 
 
 def test_functions_of_users():

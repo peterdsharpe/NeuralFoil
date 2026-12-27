@@ -144,14 +144,14 @@ class _Sweep:
         self.steps = []
         self.nbytes = 0
 
-    def _add(self, value, slopes, pull_back, curvatures=()) -> _Variable:
+    def _add(self, value, slopes, pull_back, curvatures=(), kept=()) -> _Variable:
         """
         Record a step. `pull_back` turns sensitivities to its value into those to earlier variables,
         as pairs (index, sensitivity). Each curvature (c, dx, dy) stands for a term c * dx * dy of
-        the second-order change of its value.
+        the second-order change of its value. `kept` are other arrays that these hold.
         """
         self.steps.append((pull_back, curvatures))
-        self.nbytes += slopes.nbytes
+        self.nbytes += sum(np.asarray(a).nbytes for a in (value, slopes, *kept))
         return _Variable(value, slopes, len(self.steps) - 1)
 
     def input(self, value: np.ndarray, slopes: np.ndarray) -> _Variable:
@@ -174,6 +174,7 @@ class _Sweep:
             x.slopes * dy[:, None],
             lambda g: [(i, g * dy)],
             [(ddy, x.slopes, x.slopes)],
+            kept=(dy, ddy),
         )
 
     def square(self, x: _Variable) -> _Variable:
@@ -536,29 +537,53 @@ class _NewestRuns(threading.local):
         """
         Run, or reuse results: the optimizer asks for values, Jacobian and Hessian at the same
         inputs, one by one. The key has the exact bytes of the inputs.
-
-        A run that is repeated for its sweep keeps its place among the older ones, so it loses the
-        sweep first.
         """
-        results, key = self.results, (X, n, model, active)
-        if key not in results or (needs_sweep and results[key][1] is None):
+        key = X, n, model, active
+        result = self.results.get(key)
+        if result is None or (needs_sweep and result[1] is None):
+            result = model.run(X, n, active)
+            self.results.pop(key, None)
+            self.results[key] = result
             self._free_memory()
-            results[key] = model.run(X, n, active)
-        return results[key]
+        return result
+
+    def drop_sweep(self, X: bytes, n: int, model, active):
+        """Free the sweep of a run, after its Hessian: the optimizer asks for one at each point."""
+        key = X, n, model, active
+        if key in self.results:
+            self.results[key] = self.results[key][0], None
 
     def _free_memory(self):
-        """Keep the newest sweeps, up to 500 MB. Older runs keep only their values and slopes, up
-        to 400 runs."""
+        """
+        While all runs take more than `MAX_BYTES`, free the sweeps from the oldest run on, and then
+        whole runs. The newest run stays. Without their sweeps, runs still give values and slopes.
+        """
         results = self.results
-        if len(results) >= 400:
-            del results[next(iter(results))]
-        nbytes = 0
-        for key, (outputs, sweep) in reversed(list(results.items())):
-            nbytes += sweep.nbytes if sweep else 0
-            if nbytes > 5e8:
+        nbytes = sum(map(_nbytes, results.values()))
+        for key in list(results)[:-1]:
+            outputs, sweep = results[key]
+            if nbytes <= MAX_BYTES:
+                return
+            if sweep is not None:
+                nbytes -= sweep.nbytes
                 results[key] = outputs, None
+        while nbytes > MAX_BYTES and len(results) > 1:
+            nbytes -= _nbytes(results.pop(next(iter(results))))
 
 
+def _nbytes(run: tuple) -> int:
+    """The memory of a run: its outputs with their slopes, and its sweep."""
+    outputs, sweep = run
+    return outputs.value.nbytes + outputs.slopes.nbytes + (sweep.nbytes if sweep else 0)
+
+
+def forget_runs() -> None:
+    """Free the memory of the newest runs of the calling thread, such as after an optimization."""
+    newest_runs.results.clear()
+
+
+# The most memory that the newest runs of each thread keep, unless the newest alone takes more
+MAX_BYTES = 5e8
 newest_runs = _NewestRuns()
 _blocks = {}
 
@@ -680,6 +705,7 @@ class _Block(cas.Callback):
                 result = np.zeros((max(self.n_directions, 1), n_inputs, n))
                 if self.n_directions > 0:
                     H, dX = sweep.hessian(g[0].T), read(4, n_inputs)[:, active]
+                    newest_runs.drop_sweep(bytes(arg[0]), *self.key)
                     result[:, active] = np.einsum("nij,djn->din", H, dX)
                     g = read(6, n_outputs)  # From here on, the changes of g
                 result[:, active] += np.einsum("nio,don->din", J, g)
