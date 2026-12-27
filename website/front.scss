@@ -326,10 +326,10 @@ body.quarto-dark {
   color: var(--muted);
 }
 
-/* What the live airfoil shows, in three columns */
+/* What the live airfoil shows, in four columns */
 .front-page .live-notes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: 0.6rem 2rem;
   max-width: 1240px;
   margin: 1rem auto 0;
