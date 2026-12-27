@@ -44,7 +44,7 @@ print(f"CL = {aero['CL']:.3f}, CD = {aero['CD']:.5f}")
 | `alpha` | Angle of attack in **degrees**, between the wind and the x-axis of the coordinates. Positive: nose up. Must be given. |
 | `Re` | [Reynolds number](#reynolds-number), per unit length of the coordinates. Must be given. |
 | `mach` | Mach number of the freestream, the undisturbed air far away. Default: 0. |
-| `n_crit` | [How calm the air is](#n-crit): lower is rougher. Default: 9. |
+| `n_crit` | [How calm the air is](#n-crit): lower is rougher, and transition comes earlier. Default: 9, as in XFoil. |
 | `xtr_upper`, `xtr_lower` | [Forced transition](#forced-transition) at this x/c on the upper or lower side. Default: 1, which means none. |
 | `model_size` | `"xsmall"`, `"small"`, `"medium"`, `"large"` or `"xlarge"`: a larger network is [slower and more accurate](../guides/accuracy-and-speed.qmd). Default: `"large"`. |
 | <code>include_<wbr>boundary_<wbr>layer</code> | Whether to add the [boundary layer](#boundary-layer) to the result. Default: `False`. |
@@ -121,7 +121,7 @@ print(f"CM about 40% of the chord: {aero['CM'] + 0.15 * CN:.3f}")
 
 ## Calm or rough air: `n_crit` {#n-crit}
 
-A laminar boundary layer becomes turbulent when small waves in it have grown enough. `n_crit` says how much: by a factor of e^n_crit^. In calm air the waves start small, so they may grow longer, and `n_crit` is high. These values come from the [manual of XFoil](https://web.mit.edu/drela/Public/web/xfoil/xfoil_doc.txt):
+A laminar boundary layer becomes turbulent when small waves in it have grown enough. `n_crit` says how much: by a factor of e^n_crit^. In calm air the waves start small, so they may grow longer, and `n_crit` is high. NeuralFoil follows XFoil's response to `n_crit`, and its default of 9 is XFoil's. The [manual of XFoil](https://web.mit.edu/drela/Public/web/xfoil/xfoil_doc.txt) gives these rules of thumb:
 
 | Situation | `n_crit` |
 |:--|:--|
@@ -130,6 +130,13 @@ A laminar boundary layer becomes turbulent when small waves in it have grown eno
 | Clean wind tunnel | 10 to 12 |
 | Average wind tunnel | 9 (the default) |
 | Dirty wind tunnel | 4 to 8 |
+
+Fits to measured transition give these values on the same scale:
+
+- **About 7 to 8.5 for smooth wings without sweep:** in flight, on smooth test sections of light airplanes' wings at Reynolds numbers of 8 to 13 million, and in quiet wind tunnels above 1 million.
+- **8.5 to 12 for laminar separation bubbles,** at lower Reynolds numbers. In such a bubble, the laminar flow separates (it no longer follows the surface) and comes back as turbulent flow.
+
+Papers on stability theory give 12 to 17 for flight, but on another scale, so don't use those numbers here. Fits to measured drag give yet other values, because XFoil's drag has errors other than transition.
 
 At 5°, rougher air moves the transition of the NACA 4412 forward, and the drag grows:
 

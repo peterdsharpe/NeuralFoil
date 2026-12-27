@@ -171,7 +171,7 @@ The two drag columns differ for two reasons. Near Mach 0.8 and above, AeroSandbo
 
 **What goes wrong.** Below a Reynolds number of about 500,000, the smooth, laminar flow often separates before it becomes turbulent. If it comes back to the surface, it encloses a *separation bubble*, and below 200,000 this bubble can cause much of the drag. If it does not come back, much of the lift is gone. Which of the two happens can depend on tiny disturbances, in XFoil as in reality.
 
-You set the amount of these disturbances with `n_crit`: 9 is an average wind tunnel, 12 to 14 the calm air of a sailplane, 4 to 8 a turbulent tunnel. Here is how much it matters in the computation:
+You set the amount of these disturbances with `n_crit`: lower is more disturbed. The default is 9, and fits to measured separation bubbles give 8.5 to 12 ([more on `n_crit`](../get-started/inputs-and-outputs.qmd#n-crit)). Here is how much it matters in the computation:
 
 ```{python}
 #| code-fold: true
@@ -206,6 +206,8 @@ print(f"NeuralFoil:  CL = {aero['CL']:.2f}, CD = {aero['CD']:.3f}")
 print(f"             confidence = {aero['analysis_confidence']:.2f}")
 print("Wind tunnel: CL = 0.66, CD = 0.064")
 ```
+
+The lift slope is off, too. At Reynolds numbers from 60,000 to 500,000, within 3° of zero lift, XFoil's lift curve is 14% steeper than measured at `n_crit=9`: that is the median over 109 lift curves measured in wind tunnels. NeuralFoil's is 11% steeper with the size `"xsmall"`, and 13 to 14% with `"medium"` and `"xlarge"`. The error is larger on thin, lightly cambered sections. A lower `n_crit` reduces it, but moves the separation bubbles ahead of where they were measured.
 
 **How you notice.** Vary `Re` and `n_crit` a little. If the result jumps, a single number has little meaning. The confidence does not always help: in the figure, it falls to 0.73 for `n_crit=12`, a clear warning, but only to 0.95 for `n_crit=9`.
 
