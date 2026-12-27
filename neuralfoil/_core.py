@@ -304,9 +304,9 @@ CROSSING_TOLERANCE = 0.001
 CROSSING_ONSET = 0.001
 # The crossing far beyond that, at one point, as a fraction of the chord, that would halve the
 # confidence without the onset. With it, the confidence halves at a crossing of 0.0105 beyond the
-# tolerance, 1.15% of the chord in all; a crossing of 0.5% at one point leaves 0.89 of it. Smaller
-# scales curve the factor as 1 / scale^4, so that optimizers that start from a crossing shape push
-# against it instead of leaving the crossing.
+# tolerance, 1.15% of the chord in all; a crossing of 0.5% at one point leaves 0.89 of it. At 0.002,
+# optimizers that started from a crossing shape stalled against the factor (Feather's glider, 2026);
+# the price of 0.01 is that shallow crossings barely lower the confidence.
 CROSSING_SCALE = 0.01
 
 
