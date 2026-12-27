@@ -269,11 +269,21 @@ def mach_factor(mach: Array | float) -> Array | float:
     return library(mach).exp(-(excess_mach**2))
 
 
+# Where the sides are checked for crossings, as a fraction of the chord: the stations of the boundary
+# layer, and 5 more toward the leading edge, x/c = 1/2048 to 1/128, since the first station is at
+# 1/64 and an optimizer can move a crossing in front of it. Near the nose, the local thickness is
+# about sqrt(x) times the difference of the first weights: of random shapes that cross only there,
+# these stations miss none by more than 0.00003 beyond the tolerance, and more toward the nose
+# would catch no more. Every UIUC airfoil is at least 0.00095 thick at these. Stations after the last
+# one, 0.984, would catch nothing more: toward the trailing edge, crossings shrink as 1 - x.
+CROSSING_X_POINTS = np.concatenate([2.0 ** np.arange(-11, -6), _spec.BL_X_POINTS])
+
+
 def _thickness_matrix() -> np.ndarray:
-    """The matrix from the network's inputs to the local thickness at the stations of the boundary
-    layer, as a fraction of the chord. The leading-edge weight adds to both sides, so it cancels."""
-    x, n = _spec.BL_X_POINTS, _spec.N_WEIGHTS_PER_SIDE - 1
-    matrix = np.zeros((_spec.N_INPUTS, _spec.N_BL_POINTS))
+    """The matrix from the network's inputs to the local thickness at `CROSSING_X_POINTS`, as a
+    fraction of the chord. The leading-edge weight adds to both sides, so it cancels."""
+    x, n = CROSSING_X_POINTS, _spec.N_WEIGHTS_PER_SIDE - 1
+    matrix = np.zeros((_spec.N_INPUTS, len(x)))
     for i in range(n + 1):
         shape = np.sqrt(x) * (1 - x) * math.comb(n, i) * x**i * (1 - x) ** (n - i)
         matrix[_spec.INPUT_SLICES["kulfan_parameters", "upper_weights"].start + i] = shape
@@ -300,14 +310,14 @@ CROSSING_SCALE = 0.002
 def crossing_factor(x: Array) -> Array:
     """
     The factor of the confidence for the network's inputs `x`, which is below 1 where the sides of
-    the airfoil cross: 1 / (1 + E / `CROSSING_SCALE`^2), with E the sum over the stations of
+    the airfoil cross: 1 / (1 + E / `CROSSING_SCALE`^2), with E the sum over `CROSSING_X_POINTS` of
     u^2 exp(-`CROSSING_ONSET` / u), for the crossings u beyond `CROSSING_TOLERANCE` there. It is
     exactly 1 for every other shape, and smooth (C-infinity) where crossings start to count. Its
     tail is heavy, so that the confidence of a deep crossing keeps a slope back toward shapes that
     don't cross: its logarithm falls by about 2 / sqrt(E).
     """
     xp = library(x)
-    tolerance = np.full(_spec.N_BL_POINTS, CROSSING_TOLERANCE)
+    tolerance = np.full(len(CROSSING_X_POINTS), CROSSING_TOLERANCE)
     u = -_arrays.linear(  # The crossings beyond the tolerance
         x, _arrays.as_like(THICKNESS_MATRIX.T, x), _arrays.as_like(tolerance, x)
     )

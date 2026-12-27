@@ -333,7 +333,8 @@ def get_aero_from_airfoil(
             - "analysis_confidence": From 0 to 1. Roughly, how likely XFoil is to find a solution,
               lowered far from the training data. It is not an estimate of the error. It also falls
               for shapes whose sides cross by more than 0.1% of the chord: to 1/2 for a crossing of
-              0.35% at one of the 32 stations of the boundary layer, and to about 0.001 for one of
+              0.35% at one of the points where it is checked (the 32 stations of the boundary layer
+              and 5 more toward the leading edge, from x/c = 1/2048), and to about 0.001 for one of
               up to 2.8% over a third of the chord.
             - "CL": Lift coefficient.
             - "CD": Drag coefficient.

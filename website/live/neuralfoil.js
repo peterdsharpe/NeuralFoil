@@ -97,8 +97,7 @@ const BINOMIALS = [1, 7, 21, 35, 35, 21, 7, 1];
 /** `neuralfoil._core.crossing_factor()`: below 1 where the sides cross, from the network's inputs */
 function crossingFactor(s, x) {
   let excess = 0;
-  for (let i = 0; i < 32; i++) {
-    const station = (i + 0.5) / 32; // Those of the boundary layer
+  for (const station of s.CROSSING_X_POINTS) {
     let shapes = 0;
     for (let j = 0; j < 8; j++) {
       shapes += BINOMIALS[j] * station ** j * (1 - station) ** (7 - j) * (x[j] - x[8 + j]);

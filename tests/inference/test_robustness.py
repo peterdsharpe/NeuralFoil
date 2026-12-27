@@ -232,6 +232,20 @@ def test_crossing_factor_keeps_its_slope():
     assert _slope(lambda depth: np.exp(log_factor(depth)), 0.0) < -10  # The factor's own slope
 
 
+def test_crossing_factor_sees_the_leading_edge():
+    """Sides that cross only in front of the first station of the boundary layer, x/c = 1/64, by up
+    to 0.45% of the chord, still lower the factor, which rises as the first weights move apart."""
+    shape = KULFAN | {"upper_weights": KULFAN["upper_weights"] + np.r_[-0.4, 0.6, np.zeros(6)]}
+    x = np.stack(_core.encode_inputs(shape, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+    thickness = x @ _core.THICKNESS_MATRIX
+    is_station = np.isin(_core.CROSSING_X_POINTS, _spec.BL_X_POINTS)
+    assert np.min(thickness[is_station]) > 0 and np.min(thickness) < -0.004
+    assert _core.crossing_factor(x) < 0.5
+    change = np.zeros_like(x)  # Of the upper side's first weight, and so of u0 - l0
+    change[_spec.INPUT_SLICES["kulfan_parameters", "upper_weights"].start] = 1.0
+    assert _slope(lambda step: _core.crossing_factor(x + step * change), 0.0) > 1
+
+
 def test_optimization_from_a_crossing_shape():
     """
     An optimization of the confidence that starts where the sides cross finds a shape where they

@@ -509,7 +509,7 @@ def _decoder(n_outputs: int) -> _Decoder:
         to_theta = _select(enumerate(_THETA), n, n_outputs)
     return _Decoder(
         mach=_select([(_input_column("mach"), 0)], N_INPUTS, 1),
-        total=np.ones((_spec.N_BL_POINTS, 1)),
+        total=np.ones((len(_core.CROSSING_X_POINTS), 1)),
         to_confidence=_select([(0, confidence)], 1, n_outputs),
         constant=constant,
         ue=ue,

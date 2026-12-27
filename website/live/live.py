@@ -91,7 +91,8 @@ write(
         | {
             key: getattr(_core, key)
             for key in ("LIMIT_WIDTH", "CROSSING_TOLERANCE", "CROSSING_ONSET", "CROSSING_SCALE")
-        },
+        }
+        | {"CROSSING_X_POINTS": _core.CROSSING_X_POINTS.tolist()},
         "airfoils": airfoils,
     },
 )
@@ -102,6 +103,8 @@ n = 200
 shapes = np.array([airfoil["kulfan"] for airfoil in airfoils.values()])
 kulfan = shapes[random.integers(len(shapes), size=n)] * random.uniform(0.7, 1.3, (n, 18))
 kulfan[:20] = np.resize(shapes, (20, 18))
+kulfan[20:30] = shapes  # With sides that cross only at the nose, in front of the boundary layer
+kulfan[20:30, 0], kulfan[20:30, 1] = shapes[:, 8] - 0.1, shapes[:, 1] + 0.6
 conditions = {
     "alpha": random.uniform(-10, 20, n),
     "Re": 10 ** random.uniform(4, 7, n),
