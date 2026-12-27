@@ -587,6 +587,8 @@ class _NewestRuns(threading.local):
 
     def __init__(self):
         self.results = {}
+        self.sweeps = {}  # The keys of the runs that keep their sweeps, from the oldest to the newest
+        self.nbytes = 0  # Of the results with their inputs, so that no new run sums them all
 
     def get(self, X: bytes, n: int, model, active, needs_sweep=False) -> tuple:
         """
@@ -597,16 +599,31 @@ class _NewestRuns(threading.local):
         result = self.results.get(key)
         if result is None or (needs_sweep and result[1] is None):
             result = model.run(X, n, active)
-            self.results.pop(key, None)
-            self.results[key] = result
+            self._pop(key)
+            self.results[key], self.sweeps[key] = result, None
+            self.nbytes += len(X) + _nbytes(result)
             self._free_memory()
         return result
 
     def drop_sweep(self, X: bytes, n: int, model, active):
         """Free the sweep of a run, after its Hessian: the optimizer asks for one at each point."""
         key = X, n, model, active
+        if key in self.sweeps:
+            del self.sweeps[key]
+            outputs, sweep = self.results[key]
+            self.results[key] = outputs, None
+            self.nbytes -= sweep.nbytes
+
+    def _pop(self, key):
+        """Forget a run, if there is one."""
         if key in self.results:
-            self.results[key] = self.results[key][0], None
+            self.sweeps.pop(key, None)
+            self.nbytes -= len(key[0]) + _nbytes(self.results.pop(key))
+
+    def clear(self):
+        self.results.clear()
+        self.sweeps.clear()
+        self.nbytes = 0
 
     def _free_memory(self):
         """
@@ -614,20 +631,14 @@ class _NewestRuns(threading.local):
         the oldest run on, and then whole runs. The newest run stays. Without their sweeps, runs
         still give values and slopes.
         """
-        results = self.results
+        results, sweeps = self.results, self.sweeps
         while len(results) > MAX_RUNS:
-            results.pop(next(iter(results)))
-        nbytes = sum(len(X) + _nbytes(run) for (X, *_), run in results.items())
-        for key in list(results)[:-1]:
-            outputs, sweep = results[key]
-            if nbytes <= MAX_BYTES:
-                return
-            if sweep is not None:
-                nbytes -= sweep.nbytes
-                results[key] = outputs, None
-        while nbytes > MAX_BYTES and len(results) > 1:
-            key = next(iter(results))
-            nbytes -= len(key[0]) + _nbytes(results.pop(key))
+            self._pop(next(iter(results)))
+        newest = next(reversed(results))
+        while self.nbytes > MAX_BYTES and next(iter(sweeps)) is not newest:
+            self.drop_sweep(*next(iter(sweeps)))
+        while self.nbytes > MAX_BYTES and len(results) > 1:
+            self._pop(next(iter(results)))
 
 
 def _nbytes(run: tuple) -> int:
@@ -638,7 +649,7 @@ def _nbytes(run: tuple) -> int:
 
 def forget_runs() -> None:
     """Free the memory of the newest runs of the calling thread, such as after an optimization."""
-    newest_runs.results.clear()
+    newest_runs.clear()
 
 
 # The most memory that the newest runs of each thread keep, with their inputs, unless the newest
