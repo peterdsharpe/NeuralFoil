@@ -514,7 +514,8 @@ async function start(live) {
   });
   picture.addEventListener("pointermove", (event) => {
     if (!grab) {
-      hover = event.pointerType === "mouse" ? nearest(event) : null;
+      hover = event.pointerType === "touch" ? null : nearest(event);
+      picture.style.touchAction = hover ? "none" : ""; // Else a pen that touches down would scroll the page
       return placeGrip();
     }
     if (event.pointerId !== grab.id) return;
@@ -532,6 +533,7 @@ async function start(live) {
   picture.addEventListener("pointercancel", release);
   picture.addEventListener("pointerleave", () => {
     hover = null;
+    picture.style.touchAction = "";
     placeGrip();
   });
   // A finger on the surface reshapes it; anywhere else it scrolls the page

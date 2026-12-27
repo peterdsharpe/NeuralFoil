@@ -106,17 +106,20 @@ const answers = JSON.parse(execFileSync(process.argv[2] ?? "python3", ["-c", pyt
 const digits = { CL: 0.01, CD: 0.0001, confidence: 0.01 };
 let worst = { python: 0, rounding: 0 };
 views.forEach((v, i) => {
+  Object.entries(digits).forEach(([key, digit], k) => {
+    const shown = Number(v[key].replace("%", "")) / (key === "confidence" ? 100 : 1);
+    worst.python = Math.max(worst.python, Math.abs(answers[i][k] - shown) / digit);
+  });
   const line = v.python;
+  if (!line.includes("get_aero_from_kulfan_parameters({")) return (worst.rounding = Infinity); // A changed shape has no name
   const rounded = JSON.parse(line.slice(line.indexOf("({") + 1, line.indexOf("}, alpha=") + 1));
   const kulfan = [...rounded.upper_weights, ...rounded.lower_weights, rounded.leading_edge_weight, rounded.TE_thickness];
   const alpha = Number(line.match(/alpha=([-0-9.]+)/)[1]);
   const { kulfan: exact, tilt } = shapeOf(model, searched[i]);
   const [ofLine, ofPage] = [getAero(model, kulfan, alpha, Re), getAero(model, exact, searched[i].alpha + tilt, Re)];
-  Object.entries(digits).forEach(([key, digit], k) => {
-    const shown = Number(v[key].replace("%", "")) / (key === "confidence" ? 100 : 1);
-    worst.python = Math.max(worst.python, Math.abs(answers[i][k] - shown) / digit);
+  for (const [key, digit] of Object.entries(digits)) {
     worst.rounding = Math.max(worst.rounding, Math.abs(ofLine[key] - ofPage[key]) / digit);
-  });
+  }
 });
 const isRight = worst.python <= 1 && worst.rounding < 0.5;
 console.log(`${isRight ? "ok    " : "FAILED"} Python's results for the lines on the page differ by ${worst.python.toFixed(2)} of the last digit shown, the rounding in them by ${worst.rounding.toFixed(2)}`);
