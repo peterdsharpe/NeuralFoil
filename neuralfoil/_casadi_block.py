@@ -414,20 +414,21 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     """
     y = np.asarray(latent.outputs.value)
     n_outputs = y.shape[1]
-    P, dP, ddP, dddP = y.copy(), np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
-
+    include_boundary_layer = n_outputs > _spec.N_SCALAR_OUTPUTS
     slices = _spec.OUTPUT_SLICES
+    P = np.empty_like(y)
+    for key_path, value in _core.decode_fields(y, include_boundary_layer).items():
+        P[:, slices[key_path]] = np.reshape(value, (len(y), -1))
+    dP, ddP, dddP = np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
+
     confidence = slices["analysis_confidence",].start
-    t = np.tanh(y[:, confidence] / 2)
-    P[:, confidence] = _core.sigmoid(y[:, confidence])
+    t = np.tanh(y[:, confidence] / 2)  # The sigmoid is (1 + t) / 2
     dP[:, confidence] = (1 - t**2) / 4
     ddP[:, confidence] = -t * (1 - t**2) / 4
     dddP[:, confidence] = -(1 - t**2) * (1 - 3 * t**2) / 8
     CL, CD, CM = slices["CL",].start, slices["CD",].start, slices["CM",].start
-    P[:, CL], dP[:, CL] = y[:, CL] / _spec.CL_SCALE, 1 / _spec.CL_SCALE
-    P[:, CD] = np.exp((y[:, CD] - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE)
+    dP[:, CL], dP[:, CM] = 1 / _spec.CL_SCALE, 1 / _spec.CM_SCALE
     dP[:, CD], ddP[:, CD], dddP[:, CD] = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None] * P[:, CD]
-    P[:, CM], dP[:, CM] = y[:, CM] / _spec.CM_SCALE, 1 / _spec.CM_SCALE
     transitions = slice(slices["transition", "upper"].start, slices["transition", "lower"].stop)
     x = y[:, transitions]
     P[:, transitions] = np.clip(x, 0, 1)
@@ -438,7 +439,7 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     excess = np.asarray(mach.value) - _spec.MAX_MACH
     sd = _spec.MACH_STANDARD_DEVIATION
     e = _core._at_least_zero(excess) / sd
-    f = np.exp(-(e**2))
+    f = _core.mach_factor(np.asarray(mach.value))
     mach_factor = s.elementwise(
         mach,
         f,
@@ -448,25 +449,23 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     )
     constant = np.ones(n_outputs)  # The other factors
     constant[confidence] = 0
-    if n_outputs > _spec.N_SCALAR_OUTPUTS:
+    if include_boundary_layer:
         constant[_THETA] = 0
     Q = s.linear(mach_factor, _select([(0, confidence)], 1, n_outputs), constant)
 
-    if n_outputs > _spec.N_SCALAR_OUTPUTS:
+    if include_boundary_layer:
         ### The boundary layer: (10^t - offset) / (sqrt(ue^2 + floor^2) * Re) and H_ref * exp(h)
-        ln10 = np.log(10)
-        theta = 10 ** y[:, _THETA]
-        P[:, _THETA] = theta - _spec.RET_OFFSET
+        ln10, theta = np.log(10), P[:, _THETA] + _spec.RET_OFFSET
         dP[:, _THETA], ddP[:, _THETA], dddP[:, _THETA] = (
             ln10 * theta,
             ln10**2 * theta,
             ln10**3 * theta,
         )
-        P[:, _H] = dP[:, _H] = ddP[:, _H] = dddP[:, _H] = _spec.H_REF * np.exp(y[:, _H])
+        dP[:, _H] = ddP[:, _H] = dddP[:, _H] = P[:, _H]
 
         ue = s.linear(latent.outputs, _select(zip(_UE, range(64), strict=True), n_outputs, 64))
         u, floor = np.asarray(ue.value), _matrices(model_size).theta_denominator_floor
-        r = np.sqrt(u**2 + floor**2)
+        r = _core.theta_denominator(u, floor)
         one_over_denominator = s.elementwise(
             ue,
             1 / r,

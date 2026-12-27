@@ -216,6 +216,56 @@ def evaluate_fused(
     )
 
 
+def mach_factor(mach: Array | float) -> Array | float:
+    """The factor of the confidence beyond the Mach numbers of the training data."""
+    excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
+    return library(mach).exp(-(excess_mach**2))
+
+
+def theta_denominator(ue_over_vinf: Array, theta_denominator_floor: float) -> Array:
+    """The edge velocity in the momentum-thickness Reynolds number, kept away from zero."""
+    xp = library(ue_over_vinf)
+    if theta_denominator_floor:
+        return xp.sqrt(ue_over_vinf**2 + theta_denominator_floor**2)
+    return xp.abs(ue_over_vinf)
+
+
+def decode_fields(
+    y_fused: Array, include_boundary_layer: bool = True
+) -> dict[_spec.KeyPath, Array]:
+    """
+    Decode each output from its own latent field. The confidence is still without its Mach factor,
+    and the momentum thickness without its denominator, which `decode_outputs()` apply.
+    """
+    xp = library(y_fused)
+    slices = _spec.OUTPUT_SLICES
+
+    def scalar(key_path: _spec.KeyPath) -> Array:
+        return _arrays.feature_item(y_fused, slices[key_path].start)
+
+    def vector(key_path: _spec.KeyPath) -> Array:
+        field_slice = slices[key_path]
+        return _arrays.feature_slice(y_fused, field_slice.start, field_slice.stop)
+
+    values: dict[_spec.KeyPath, Array] = {
+        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",))),
+        ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
+        ("CD",): xp.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
+        ("CM",): scalar(("CM",)) / _spec.CM_SCALE,
+        ("transition", "upper"): scalar(("transition", "upper")),
+        ("transition", "lower"): scalar(("transition", "lower")),
+    }
+    if include_boundary_layer:
+        for side in ("upper", "lower"):
+            theta_path = ("boundary_layer", side, "theta")
+            H_path = ("boundary_layer", side, "H")
+            ue_path = ("boundary_layer", side, "ue_over_vinf")
+            values[theta_path] = (10 ** vector(theta_path)) - _spec.RET_OFFSET
+            values[H_path] = _spec.H_REF * xp.exp(vector(H_path))
+            values[ue_path] = vector(ue_path)
+    return values
+
+
 def decode_outputs(
     y_fused: Array,
     Re: Array | float,
@@ -229,43 +279,14 @@ def decode_outputs(
     ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
     confidence beyond the Mach numbers of the training data, which the networks do not do reliably.
     """
-    xp = library(y_fused)
-    slices = _spec.OUTPUT_SLICES
-
-    def scalar(key_path: _spec.KeyPath) -> Array:
-        return _arrays.feature_item(y_fused, slices[key_path].start)
-
-    def vector(key_path: _spec.KeyPath) -> Array:
-        field_slice = slices[key_path]
-        return _arrays.feature_slice(y_fused, field_slice.start, field_slice.stop)
-
-    excess_mach = _at_least_zero(mach - _spec.MAX_MACH) / _spec.MACH_STANDARD_DEVIATION
-    values: dict[_spec.KeyPath, Array] = {
-        ("analysis_confidence",): sigmoid(scalar(("analysis_confidence",)))
-        * library(mach).exp(-(excess_mach**2)),
-        ("CL",): scalar(("CL",)) / _spec.CL_SCALE,
-        ("CD",): xp.exp((scalar(("CD",)) - _spec.LN_CD_SHIFT) * _spec.LN_CD_SCALE),
-        ("CM",): scalar(("CM",)) / _spec.CM_SCALE,
-        ("transition", "upper"): scalar(("transition", "upper")),
-        ("transition", "lower"): scalar(("transition", "lower")),
-    }
-    if not include_boundary_layer:
-        return _spec.tree_from_key_paths(values)
-
-    Re_column = _arrays.add_feature_axis(Re)
-    for side in ("upper", "lower"):
-        theta_path = ("boundary_layer", side, "theta")
-        H_path = ("boundary_layer", side, "H")
-        ue_path = ("boundary_layer", side, "ue_over_vinf")
-        ue_over_vinf = vector(ue_path)
-        if theta_denominator_floor:
-            theta_denominator = xp.sqrt(ue_over_vinf**2 + theta_denominator_floor**2)
-        else:
-            theta_denominator = xp.abs(ue_over_vinf)
-        values[theta_path] = ((10 ** vector(theta_path)) - _spec.RET_OFFSET) / (
-            theta_denominator * Re_column
-        )
-        values[H_path] = _spec.H_REF * xp.exp(vector(H_path))
-        values[ue_path] = ue_over_vinf
-
+    values = decode_fields(y_fused, include_boundary_layer)
+    values["analysis_confidence",] = values["analysis_confidence",] * mach_factor(mach)
+    if include_boundary_layer:
+        Re_column = _arrays.add_feature_axis(Re)
+        for side in ("upper", "lower"):
+            theta_path = ("boundary_layer", side, "theta")
+            ue_over_vinf = values["boundary_layer", side, "ue_over_vinf"]
+            values[theta_path] = values[theta_path] / (
+                theta_denominator(ue_over_vinf, theta_denominator_floor) * Re_column
+            )
     return _spec.tree_from_key_paths(values)
