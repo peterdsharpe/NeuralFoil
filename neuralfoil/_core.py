@@ -8,6 +8,8 @@ import math
 from collections.abc import Iterable, Iterator
 from typing import TypeVar
 
+import numpy as np
+
 from neuralfoil import _arrays, _spec
 from neuralfoil._arrays import Array, library
 
@@ -267,6 +269,46 @@ def mach_factor(mach: Array | float) -> Array | float:
     return library(mach).exp(-(excess_mach**2))
 
 
+def _thickness_matrix() -> np.ndarray:
+    """The matrix from the network's inputs to the local thickness at the stations of the boundary
+    layer, as a fraction of the chord. The leading-edge weight adds to both sides, so it cancels."""
+    x, n = _spec.BL_X_POINTS, _spec.N_WEIGHTS_PER_SIDE - 1
+    matrix = np.zeros((_spec.N_INPUTS, _spec.N_BL_POINTS))
+    for i in range(n + 1):
+        shape = np.sqrt(x) * (1 - x) * math.comb(n, i) * x**i * (1 - x) ** (n - i)
+        matrix[_spec.INPUT_SLICES["kulfan_parameters", "upper_weights"].start + i] = shape
+        matrix[_spec.INPUT_SLICES["kulfan_parameters", "lower_weights"].start + i] = -shape
+    matrix[_spec.INPUT_SLICES["kulfan_parameters", "TE_thickness"].start] = (
+        x / _spec.TE_THICKNESS_SCALE
+    )
+    return matrix
+
+
+THICKNESS_MATRIX = _thickness_matrix()
+# Fits of thin trailing edges can dip to -0.00076 (m9, the worst of the UIUC airfoils), so crossings
+# by less than this, as a fraction of the chord, don't count.
+CROSSING_TOLERANCE = 0.001
+# How fast the confidence falls with the crossing beyond that, as a fraction of the chord
+CROSSING_STANDARD_DEVIATION = 0.002
+
+
+def crossing_factor(x: Array) -> Array:
+    """
+    The factor of the confidence for the network's inputs `x`, which is below 1 where the sides of
+    the airfoil cross: exp(-(excess / standard deviation)^2), with the excess the root of the sum of
+    the squares of the local thicknesses below -`CROSSING_TOLERANCE`, plus it. It is exactly 1 for
+    every other shape.
+    """
+    xp = library(x)
+    tolerance = np.full(_spec.N_BL_POINTS, CROSSING_TOLERANCE)
+    thickness = _arrays.linear(  # Plus the tolerance
+        x, _arrays.as_like(THICKNESS_MATRIX.T, x), _arrays.as_like(tolerance, x)
+    )
+    negative = xp.where(thickness < 0, thickness, 0.0)
+    excess = xp.sum(negative**2, axis=1 if _arrays.is_casadi(x) else -1)
+    return xp.exp(-excess / CROSSING_STANDARD_DEVIATION**2)
+
+
 def theta_denominator(ue_over_vinf: Array, theta_denominator_floor: float) -> Array:
     """The edge velocity in the momentum-thickness Reynolds number, kept away from zero."""
     xp = library(ue_over_vinf)
@@ -317,15 +359,19 @@ def decode_outputs(
     mach: Array | float = 0.0,
     include_boundary_layer: bool = True,
     theta_denominator_floor: float = 0.0,
+    x: Array | None = None,
 ) -> dict[str, Array]:
     """
     Transform a fused latent output array into the canonical physical output tree.
 
     ``Re`` is needed to reconstruct boundary-layer momentum thickness, and ``mach`` to lower the
     confidence beyond the Mach numbers of the training data, which the networks do not do reliably.
+    The network's inputs ``x`` lower it for airfoils whose sides cross.
     """
     values = decode_fields(y_fused, include_boundary_layer)
     values["analysis_confidence",] = values["analysis_confidence",] * mach_factor(mach)
+    if x is not None:
+        values["analysis_confidence",] = values["analysis_confidence",] * crossing_factor(x)
     if include_boundary_layer:
         Re_column = _arrays.add_feature_axis(Re)
         for side in ("upper", "lower"):

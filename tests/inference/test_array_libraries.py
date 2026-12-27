@@ -13,6 +13,7 @@ import pytest
 
 import neuralfoil as nf
 from neuralfoil import _core
+from tests.fixtures.common import between_kulfan
 
 KULFAN_PARAMETERS = asb.KulfanAirfoil("naca2412").kulfan_parameters
 CONDITIONS = {"mach": 0.2, "n_crit": 7.0, "xtr_upper": 0.8, "xtr_lower": 0.9}
@@ -132,6 +133,23 @@ def test_gradients_in_the_smooth_limits(library, name, value):
     np.testing.assert_allclose(
         library.gradient(lambda x: _core.limit_transitions(x).sum(), x), transitions, rtol=1e-12
     )
+
+
+def test_gradient_where_the_sides_cross(library):
+    """The confidence falls for airfoils whose sides cross, see `_core.crossing_factor()`."""
+    shape = between_kulfan(0.62)
+
+    def function(x):
+        kulfan_parameters = shape | {"upper_weights": x}
+        return nf.get_aero_from_kulfan_parameters(kulfan_parameters, alpha=3.0, Re=1e6)[
+            "analysis_confidence"
+        ]
+
+    x = shape["upper_weights"]
+    expected = [_imaginary_part(function, x, direction) for direction in np.eye(8)]
+    actual = library.gradient(function, x)
+    np.testing.assert_allclose(actual, expected, rtol=1e-9, atol=1e-15)
+    assert 0 < function(x) < 0.5 * function(between_kulfan(0.5)["upper_weights"])
 
 
 @pytest.mark.parametrize("output", ["CL", "CD", "CM"])

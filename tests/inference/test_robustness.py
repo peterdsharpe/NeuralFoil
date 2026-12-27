@@ -3,11 +3,13 @@
 import casadi as ca
 import numpy as np
 import pytest
+import scipy.optimize
 
 import neuralfoil as nf
 from neuralfoil import _core, _spec
 from neuralfoil._core import LIMIT_WIDTH
 from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
+from tests.fixtures.common import CROSSING_KULFAN, between_kulfan
 
 
 @pytest.mark.parametrize("alpha", [-180.0, -90.0, 90.0, 180.0])
@@ -132,6 +134,46 @@ def test_smooth_limits():
         for switch in switches:
             inside, outside = (_slope(function, switch + s) for s in (step, -step))
             np.testing.assert_allclose(inside, outside, atol=1e-6)
+
+
+@pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
+def test_confidence_falls_where_the_sides_cross(model_size):
+    """Also in the mirror image, which the network sees, too."""
+    mirror = CROSSING_KULFAN | {
+        "upper_weights": -CROSSING_KULFAN["lower_weights"],
+        "lower_weights": -CROSSING_KULFAN["upper_weights"],
+        "leading_edge_weight": -CROSSING_KULFAN["leading_edge_weight"],
+    }
+    for kulfan_parameters in (CROSSING_KULFAN, mirror):
+        aero = nf.get_aero_from_kulfan_parameters(
+            kulfan_parameters, alpha=np.array([2.0, 3.4, 5.0]), Re=3e4, model_size=model_size
+        )
+        assert np.all(aero["analysis_confidence"] < 1e-3)
+
+
+def test_crossing_factor_is_smooth():
+    """It is exactly 1 until the sides cross by `CROSSING_TOLERANCE`, and C1 there."""
+
+    def factor(fraction):
+        kulfan_parameters = between_kulfan(fraction)
+        x = np.stack(_core.encode_inputs(kulfan_parameters, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+        return _core.crossing_factor(x)
+
+    def minimum_thickness(fraction):
+        kulfan_parameters = between_kulfan(fraction)
+        x = np.stack(_core.encode_inputs(kulfan_parameters, 0.0, 1e6, 0.0, 9.0, 1.0, 1.0), -1)
+        return np.min(x @ _core.THICKNESS_MATRIX)
+
+    onset = scipy.optimize.brentq(
+        lambda s: minimum_thickness(s) + _core.CROSSING_TOLERANCE, 0.4, 1.0, xtol=1e-15
+    )
+    assert factor(onset - 1e-6) == 1
+    assert 0 < factor(onset + 0.05) < 1
+    step = 1e-12
+    np.testing.assert_allclose(
+        _slope(factor, onset + step), _slope(factor, onset - step), atol=1e-6
+    )
+    assert _slope(factor, onset + 0.02) < -1
 
 
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)

@@ -14,6 +14,7 @@ import pytest
 import neuralfoil as nf
 from neuralfoil import _casadi_block, _core, _spec
 from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
+from tests.fixtures.common import between_kulfan
 
 NAMES = _casadi_block.INPUT_NAMES
 SHAPE = np.r_[
@@ -168,6 +169,16 @@ def test_derivatives_of_the_limits(inside):
         _casadi_block._limit_derivatives(x, 0.0, 1.0, inside), expected[1:], strict=True
     ):
         np.testing.assert_allclose(result, expected_result, rtol=1e-14, atol=1e-10)
+
+
+@pytest.mark.parametrize("fraction", [0.6, 0.65, 1.0])
+def test_where_the_sides_cross(fraction):
+    """The confidence falls where the sides of the airfoil cross, see `_core.crossing_factor()`."""
+    X = operating_points(5)
+    shape = between_kulfan(fraction)
+    X[:18] = np.r_[[*shape["upper_weights"], *shape["lower_weights"]], 0, 0][:, None]
+    X[16], X[17] = shape["leading_edge_weight"], shape["TE_thickness"]
+    compare(X)
 
 
 def test_more_points_than_a_block():

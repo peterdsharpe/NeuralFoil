@@ -388,10 +388,13 @@ class Latent(NamedTuple, Generic[V]):
     outputs: V
     """[point, 6 or 198]: the network's outputs for `OUTPUT_FIELDS`, with the confidence lowered for
     the distance to the training data. Unlike `neuralfoil._core.evaluate_fused()`, this leaves the
-    clip of the transitions to `decode_outputs()`."""
+    limit of the transitions to `decode_outputs()`."""
     ue_over_vinf: V | None
     """[point, 64]: the edge velocities at the stations of the upper side and then of the lower one,
     if asked for. As decoded, too."""
+    x: V
+    """[point, 26]: the inputs of the network, from which `decode_outputs()` finds where the sides
+    of the airfoil cross."""
 
 
 def network(
@@ -422,7 +425,7 @@ def network(
         s.linear(s.square(s.linear(x, *m.whitener)), distance),
     )
     ue_over_vinf = s.linear(h, W[:, _UE], b[_UE]) if include_ue_over_vinf else None
-    return Latent(outputs, ue_over_vinf)
+    return Latent(outputs, ue_over_vinf, x)
 
 
 class Outputs(NamedTuple, Generic[V]):
@@ -479,11 +482,29 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         np.where(excess < 0, 0.0, (4 * e**2 - 2) / sd**2 * f),
         (12 * e - 8 * e**3) / sd**3 * f,
     )
+    ### And for airfoils whose sides cross: see `_core.crossing_factor()`
+    thickness = s.linear(latent.x, _core.THICKNESS_MATRIX, _core.CROSSING_TOLERANCE)  # Plus it
+    t = np.asarray(thickness.value)
+    is_negative = t < 0
+    squares = s.elementwise(
+        thickness,
+        np.where(is_negative, t, 0.0) ** 2,
+        np.where(is_negative, 2 * t, 0.0),
+        np.where(is_negative, 2.0, 0.0),
+        np.zeros_like(t),
+    )
+    excess = s.linear(squares, np.ones((_spec.N_BL_POINTS, 1)))
+    e, sd2 = np.asarray(excess.value), _core.CROSSING_STANDARD_DEVIATION**2
+    f = np.exp(-e / sd2)
+    crossing_factor = s.elementwise(excess, f, -f / sd2, f / sd2**2, -f / sd2**3)
+
     constant = np.ones(n_outputs)  # The other factors
     constant[confidence] = 0
     if include_boundary_layer:
         constant[_THETA] = 0
-    Q = s.linear(mach_factor, _select([(0, confidence)], 1, n_outputs), constant)
+    Q = s.linear(
+        s.multiply(mach_factor, crossing_factor), _select([(0, confidence)], 1, n_outputs), constant
+    )
 
     if include_boundary_layer:
         ### The boundary layer: (10^t - offset) / (sqrt(ue^2 + floor^2) * Re) and H_ref * exp(h)

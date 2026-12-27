@@ -222,6 +222,7 @@ def _evaluate_graph(
         mach,
         include_boundary_layer=include_boundary_layer,
         theta_denominator_floor=model.theta_denominator_floor,
+        x=x,
     )
     return results
 
@@ -330,7 +331,8 @@ def get_aero_from_airfoil(
             the inputs, broadcast together.
 
             - "analysis_confidence": From 0 to 1. Roughly, how likely XFoil is to find a solution,
-              lowered far from the training data. It is not an estimate of the error.
+              lowered far from the training data. It is not an estimate of the error. It also falls
+              to about 0 for shapes whose sides cross.
             - "CL": Lift coefficient.
             - "CD": Drag coefficient.
             - "CM": Moment coefficient about the point (0.25, 0) of the coordinates, positive nose up.
