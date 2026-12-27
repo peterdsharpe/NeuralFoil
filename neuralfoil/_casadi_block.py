@@ -327,11 +327,13 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     )
     dy, ddy, dddy = np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
 
-    def at_least_zero(x):  # The slope of `_core._at_least_zero()`, 1 at 0
-        return np.where(x < 0, 0.0, 1.0)
+    def limited(column: int, scale: float, shift: float, lower, upper=None) -> None:
+        """The derivatives of `_core.limit(scale * x + shift, lower, upper)`."""
+        derivatives = _limit_derivatives(scale * v[:, column] + shift, lower, upper)
+        for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
+            d[:, column] = scale**order * d_limit
 
-    column = slices["kulfan_parameters", "TE_thickness"].start
-    dy[:, column] = _spec.TE_THICKNESS_SCALE * at_least_zero(v[:, column])
+    limited(slices["kulfan_parameters", "TE_thickness"].start, _spec.TE_THICKNESS_SCALE, 0, 0.0)
 
     # sin(2a), cos(a) and 1 - cos(a)^2, of a in degrees
     k = np.pi / 180
@@ -347,14 +349,37 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     ddy[:, column] = -1 / (_spec.LN_RE_SCALE * Re**2)
     dddy[:, column] = 2 / (_spec.LN_RE_SCALE * Re**3)
 
-    column = slices["n_crit",].start
-    dy[:, column] = at_least_zero(n_crit) / _spec.N_CRIT_SCALE
-    for key in ("xtr_upper", "xtr_lower"):  # The slope of `_core._between_zero_and_one()`
-        x = v[:, slices[key,].start]
-        dy[:, slices[key,].start] = np.where(
-            np.abs(_core._at_least_zero(x)) > 1, 0, at_least_zero(x)
-        )
+    shift = -_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE
+    limited(slices["n_crit",].start, 1 / _spec.N_CRIT_SCALE, shift, _core.N_CRIT_LIMIT)
+    for key in ("xtr_upper", "xtr_lower"):
+        limited(slices[key,].start, 1.0, 0.0, *_core.XTR_LIMITS)
     return s.elementwise(u, y, dy, ddy, dddy)
+
+
+def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool) -> tuple[np.ndarray, ...]:
+    """The derivatives of `_core._at_least()`, as CasADi's graph of it has them at the switches."""
+    w, u = _core.LIMIT_WIDTH, x - lower
+    if inside:
+        is_blend = ~(u < 0) & ~(u >= w)  # NaN counts as in the blend, as in the graph
+        d1 = np.where(u >= w, 1.0, np.where(is_blend, 4 * u / w - 3 * u**2 / w**2, 0.0))
+        d2, d3 = (4 / w - 6 * u / w**2), -6 / w**2
+    else:
+        is_blend = ~(u < -w) & ~(u >= 0)
+        d1 = np.where(u >= 0, 1.0, np.where(is_blend, (u + w) * (3 * u + w) / w**2, 0.0))
+        d2, d3 = (6 * u + 4 * w) / w**2, 6 / w**2
+    return d1, np.where(is_blend, d2, 0.0), np.where(is_blend, d3, 0.0)
+
+
+def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False) -> tuple:
+    """The first three derivatives of `_core.limit()`."""
+    d1, d2, d3 = np.ones_like(x), np.zeros_like(x), np.zeros_like(x)
+    if lower is not None:
+        d1, d2, d3 = _at_least_derivatives(x, lower, inside)
+    if upper is not None:
+        e1, e2, e3 = _at_least_derivatives(-_core.limit(x, lower, inside=inside), -upper, inside)
+        e2 = -e2  # Of the mirror image, -_at_least(-x)
+        d1, d2, d3 = e1 * d1, e2 * d1**2 + e1 * d2, e3 * d1**3 + 3 * e2 * d1 * d2 + e1 * d3
+    return d1, d2, d3
 
 
 class Latent(NamedTuple, Generic[V]):
@@ -436,9 +461,10 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     dP[:, CL], dP[:, CM] = 1 / _spec.CL_SCALE, 1 / _spec.CM_SCALE
     dP[:, CD], ddP[:, CD], dddP[:, CD] = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None] * P[:, CD]
     transitions = slice(slices["transition", "upper"].start, slices["transition", "lower"].stop)
-    x = y[:, transitions]
-    P[:, transitions] = np.clip(x, 0, 1)
-    dP[:, transitions] = np.where((x < 0) | (x > 1), 0.0, 1.0)  # As `aerosandbox.numpy.clip()`
+    P[:, transitions] = _core.limit_transitions(y[:, transitions])
+    dP[:, transitions], ddP[:, transitions], dddP[:, transitions] = _limit_derivatives(
+        y[:, transitions], 0.0, 1.0, inside=True
+    )
 
     ### The confidence is lower beyond the Mach numbers of the training data
     mach = s.linear(inputs, _select([(_input_column("mach"), 0)], N_INPUTS, 1))

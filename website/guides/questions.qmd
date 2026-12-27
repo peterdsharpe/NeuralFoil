@@ -134,7 +134,7 @@ For one airfoil that you design by hand, XFoil is an excellent tool, and NeuralF
 
 - **It always answers.** XFoil sometimes finds no solution, or a slightly different one if you come from a higher angle. A flight simulator or an optimizer can't wait for that. NeuralFoil gives a number and a confidence, and you decide.
 - **It has derivatives.** They say how the lift and the drag change with each input, the shape included. Optimization with many variables depends on them.
-- **It is smooth.** XFoil's results have small kinks, because of the way in which it computes the transition. An optimizer can get stuck on them. NeuralFoil's coefficients are smooth functions of the flow and of the shape parameters within its limits. The exception is the place of the transition, which stops at 0 and 1.
+- **It is smooth.** XFoil's results have small kinks, because of the way in which it computes the transition. An optimizer can get stuck on them. NeuralFoil's coefficients are smooth functions of the flow and of the shape parameters within its limits. The exception is the place of the transition, which stops at 0 and 1, with a continuous slope.
 - **It is fast.** Once the shape is fitted, the default size is about 90 times faster than XFoil for one case, and more than 2,000 times faster for 100,000 cases in one call. [Accuracy, speed, and which size](../guides/accuracy-and-speed.qmd) has the times.
 - **It is easy to install**, without a Fortran compiler.
 

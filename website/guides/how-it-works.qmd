@@ -80,7 +80,7 @@ print("CD at ±5°:", aero["CD"].round(6))
 
 **Powers become lines.** In many flows, drag follows a power of the Reynolds number: ten times the Reynolds number gives a fixed fraction of the drag. With logarithms of both, this becomes a straight line, which a network learns easily. As a bonus, the drag can never be negative.
 
-**Smooth curves.** The network is made of smooth functions only, so its results have derivatives of every order, and an optimizer can follow them. XFoil's results have small kinks and jumps, because it switches formulas at the transition from laminar to turbulent flow. NeuralFoil has a few exceptions: the transition is cut off at 0 and 1, inputs [beyond their physical limits](limits.qmd#impossible) count as the limit, and the correction of the confidence starts at Mach 0.7. If you give coordinates instead of Kulfan parameters, NeuralFoil also has to find the leading edge among your points.
+**Smooth curves.** The network is made of smooth functions only, so its results have derivatives of every order, and an optimizer can follow them. XFoil's results have small kinks and jumps, because it switches formulas at the transition from laminar to turbulent flow. NeuralFoil has a few exceptions, which have continuous first derivatives but not all higher ones: the transition approaches 0 and 1 smoothly within 0.01 of each, inputs [beyond their physical limits](limits.qmd#impossible) count as the limit, and the correction of the confidence starts at Mach 0.7. If you give coordinates instead of Kulfan parameters, NeuralFoil also has to find the leading edge among your points.
 
 "Smooth" does not mean "without waves", though: see [Polars at very fine steps](limits.qmd#wiggles).
 

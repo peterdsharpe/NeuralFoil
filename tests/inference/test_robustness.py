@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
-from neuralfoil import _spec
+from neuralfoil import _core, _spec
+from neuralfoil._core import LIMIT_WIDTH
 from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
 
 
@@ -40,18 +41,26 @@ def test_invalid_model_size_raises():
         nf.get_aero_from_kulfan_parameters(KULFAN, alpha=5.0, Re=1e6, model_size="gigantic")
 
 
+def _slope(function, x):
+    """The derivative of a NumPy function, by the complex-step method."""
+    return np.imag(function(np.array(x + 1e-30j))) / 1e-30
+
+
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)
 @pytest.mark.parametrize(
-    "key, value, limit",
+    "key, value, limit, width",
     [
-        ("TE_thickness", -0.001, 0.0),
-        ("n_crit", -5.0, 0.0),
-        ("xtr_upper", 2.0, 1.0),
-        ("xtr_lower", -0.5, 0.0),
+        ("TE_thickness", -0.001, 0.0, -LIMIT_WIDTH / _spec.TE_THICKNESS_SCALE),
+        ("n_crit", -5.0, 0.0, -LIMIT_WIDTH * _spec.N_CRIT_SCALE),
+        ("xtr_upper", 2.0, 1.0, LIMIT_WIDTH),
+        ("xtr_lower", -0.5, 0.0, -LIMIT_WIDTH),
     ],
 )
-def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value, limit):
-    """A forced transition behind the trailing edge is none, for example."""
+def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value, limit, width):
+    """
+    A forced transition behind the trailing edge is none, for example. Beyond the limit, a blend
+    over `width` keeps the slope continuous, at the limit and where the blend ends.
+    """
 
     def drag(x):
         conditions = {"alpha": 3.0, "Re": 1e6, "model_size": model_size}
@@ -62,11 +71,67 @@ def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value
             conditions[key] = x
         return nf.get_aero_from_kulfan_parameters(kulfan_parameters, **conditions)["CD"]
 
-    assert drag(value) == drag(limit)
-    # At the limit itself, the derivative is that toward the valid side.
-    inside = limit + (1e-9 if limit == 0 else -1e-9)
-    slope = np.imag(drag(np.array(limit + 1e-30j))) / 1e-30
-    np.testing.assert_allclose(slope, (drag(inside) - drag(limit)) / (inside - limit), rtol=1e-2)
+    end = limit + width
+    assert drag(value) == drag(end) == drag(limit)
+    step = 1e-10 * width  # Toward the outside
+    slope_at_the_limit = _slope(drag, limit - step)
+    assert slope_at_the_limit != 0
+    for x in (limit, end):
+        np.testing.assert_allclose(
+            _slope(drag, x + step), _slope(drag, x - step), atol=1e-5 * abs(slope_at_the_limit)
+        )
+
+
+def test_inputs_at_the_limits_are_unchanged():
+    columns = _core.encode_inputs(
+        KULFAN | {"TE_thickness": np.array([0.0, 0.002])},
+        alpha=0.0,
+        Re=1e6,
+        mach=0.0,
+        n_crit=np.array([0.0, 9.0]),
+        xtr_upper=np.array([0.0, 1.0]),
+        xtr_lower=np.array([1.0, 0.0]),
+    )
+    slices = _spec.INPUT_SLICES
+    for key_path, expected in {
+        ("kulfan_parameters", "TE_thickness"): [0.0, 0.002 * _spec.TE_THICKNESS_SCALE],
+        ("n_crit",): [-_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE, 0.0],
+        ("xtr_upper",): [0.0, 1.0],
+        ("xtr_lower",): [1.0, 0.0],
+    }.items():
+        np.testing.assert_array_equal(columns[slices[key_path].start], expected)
+
+
+def test_smooth_limits():
+    """
+    The limits are continuously differentiable. For inputs, the limit is outside: valid values
+    and those farther than `LIMIT_WIDTH` beyond stay as with a clip, and those between dip by at
+    most 4/27 of it beyond the limit. For the transition outputs, it is inside: they stay within
+    [0, 1], as with a clip except within `LIMIT_WIDTH` inside an end, where they change by at most
+    4/27 of it.
+    """
+    w = LIMIT_WIDTH
+    x = np.linspace(-1, 2, 300_001)
+    clipped = np.clip(x, 0, 1)
+    transitions = _core.limit_transitions(x)
+    is_far = (x <= 0) | (x >= 1) | ((x >= w) & (x <= 1 - w))
+    np.testing.assert_array_equal(transitions[is_far], clipped[is_far])
+    assert np.max(np.abs(transitions - clipped)) == pytest.approx(4 / 27 * w, rel=1e-6)
+    assert np.all(np.diff(transitions) >= 0)
+
+    inputs = _core.limit(x, *_core.XTR_LIMITS)
+    is_far = (x >= 0) & (x <= 1) | (x <= -w) | (x >= 1 + w)
+    np.testing.assert_array_equal(inputs[is_far], clipped[is_far])
+    assert np.max(np.abs(inputs - clipped)) == pytest.approx(4 / 27 * w, rel=1e-6)
+
+    step = 1e-9
+    for function, switches in (
+        (_core.limit_transitions, (0, w, 1 - w, 1)),
+        (lambda x: _core.limit(x, *_core.XTR_LIMITS), (-w, 0, 1, 1 + w)),
+    ):
+        for switch in switches:
+            inside, outside = (_slope(function, switch + s) for s in (step, -step))
+            np.testing.assert_allclose(inside, outside, atol=1e-6)
 
 
 @pytest.mark.parametrize("model_size", nf.MODEL_SIZES)

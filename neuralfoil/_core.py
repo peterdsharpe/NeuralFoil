@@ -52,9 +52,52 @@ def _at_least_zero(x: Array) -> Array:
     return library(x).where(x < 0, 0.0, x)  # Unlike `clip`, keeps the full slope at 0 everywhere
 
 
-def _between_zero_and_one(x: Array) -> Array:
-    xp, x = library(x), _at_least_zero(x)
-    return xp.where(xp.abs(x) > 1, 1.0, x)  # `abs` for complex steps from 1
+# How far `limit()` blends at a limit, in the units of the network's inputs and outputs
+LIMIT_WIDTH = 0.01
+
+
+def _at_least(x: Array, lower: float, inside: bool) -> Array:
+    """
+    Return x above `lower` and `lower` far below it, joined continuously differentiably by a cubic
+    over `LIMIT_WIDTH`, with u = x - lower:
+
+    - outside the limit, `lower + u * (u + width)**2 / width**2` for -width < u < 0, which keeps
+      every valid x exactly, and every x beyond -width exactly at the limit (it dips below the
+      limit by at most 4/27 of the width between). This is for inputs, whose valid values must not
+      change, nor those far beyond, which AeroSandbox compares with its own copy of the network.
+    - inside the limit, `lower + u**2 * (2 / width - u / width**2)` for 0 < u < width, which stays
+      within the limit. This is for the transition outputs, which must stay within [0, 1].
+    """
+    xp, width = library(x), LIMIT_WIDTH
+    u = x - lower
+    if inside:
+        v = xp.clip(u, 0.0, width)  # Finite slopes, also where unused
+        return xp.where(u >= width, x, lower + v**2 * (2 / width - v / width**2))
+    v = xp.clip(u, -width, 0.0)
+    return xp.where(u >= 0, x, lower + v * (v + width) ** 2 / width**2)
+
+
+def limit(
+    x: Array, lower: float | None = None, upper: float | None = None, *, inside: bool = False
+) -> Array:
+    """Limit x from below and from above, continuously differentiably: see `_at_least()`."""
+    if _arrays.is_torch(x):  # The forward mode's derivatives can be in double precision
+        x = x.to(x.dtype, copy=True)  # See `_arrays.stack_features()`
+    if lower is not None:
+        x = _at_least(x, lower, inside)
+    if upper is not None:
+        x = -_at_least(-x, -upper, inside)
+    return x
+
+
+def limit_transitions(x: Array) -> Array:
+    """Limit the transition outputs to [0, 1]."""
+    return limit(x, 0.0, 1.0, inside=True)
+
+
+# Where n_crit is 0, in the units of the network's inputs, and the limits of forced transitions
+N_CRIT_LIMIT = -_spec.N_CRIT_CENTER / _spec.N_CRIT_SCALE
+XTR_LIMITS = 0.0, 1.0
 
 
 def encode_inputs(
@@ -71,6 +114,8 @@ def encode_inputs(
 
     Values beyond a physical limit count as the limit. For example, a forced transition behind the
     trailing edge is none. The networks have never seen such values, and can give absurd results.
+    Within `LIMIT_WIDTH` beyond the limit, in the units of the network's inputs, a smooth blend
+    keeps the slopes continuous.
 
     Columns are returned unstacked (each is a scalar or vector of case values),
     since vectorization/broadcasting policy is the caller's concern.
@@ -88,14 +133,16 @@ def encode_inputs(
                 kulfan_parameters["leading_edge_weight"],
             ),
             ("kulfan_parameters", "TE_thickness"): (
-                _at_least_zero(kulfan_parameters["TE_thickness"]) * _spec.TE_THICKNESS_SCALE,
+                limit(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
             ),
             ("alpha",): (sind(2 * alpha), cosd(alpha), 1 - cosd(alpha) ** 2),
             ("Re",): ((library(Re).log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
             ("mach",): (mach,),
-            ("n_crit",): ((_at_least_zero(n_crit) - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE,),
-            ("xtr_upper",): (_between_zero_and_one(xtr_upper),),
-            ("xtr_lower",): (_between_zero_and_one(xtr_lower),),
+            ("n_crit",): (
+                limit((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
+            ),
+            ("xtr_upper",): (limit(xtr_upper, *XTR_LIMITS),),
+            ("xtr_lower",): (limit(xtr_lower, *XTR_LIMITS),),
         },
     )
 
@@ -208,9 +255,7 @@ def evaluate_fused(
     return _arrays.concatenate_features(
         [
             _arrays.feature_slice(y_fused, 0, transition_start),
-            library(x).clip(
-                _arrays.feature_slice(y_fused, transition_start, transition_stop), 0, 1
-            ),
+            limit_transitions(_arrays.feature_slice(y_fused, transition_start, transition_stop)),
             _arrays.feature_slice(y_fused, transition_stop),
         ]
     )

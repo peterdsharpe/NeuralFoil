@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
-from neuralfoil import _casadi_block, _spec
+from neuralfoil import _casadi_block, _core, _spec
 from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
 
 NAMES = _casadi_block.INPUT_NAMES
@@ -142,14 +142,32 @@ def test_at_and_beyond_the_limits(model_size):
     """
     X = operating_points(9)
     for name, values in {
-        "TE_thickness": [-0.001, 0.0, 0.002],
-        "n_crit": [-1.0, 0.0, 9.0],
-        "xtr_upper": [-0.1, 0.0, 1.0],
-        "xtr_lower": [1.0, 1.2, 0.0],
+        "TE_thickness": [-0.001, -0.0001, 0.0],  # The blend is from -0.0002 to 0
+        "n_crit": [-1.0, -0.02, 0.0],  # From -0.045 to 0
+        "xtr_upper": [-0.1, -0.005, 0.0],
+        "xtr_lower": [1.0, 1.005, 1.2],
         "mach": [0.69, 0.75, 1.2],
     }.items():
         X[NAMES.index(name)] = np.tile(values, 3)
     compare(X, model_size=model_size)
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
+def test_derivatives_of_the_limits(inside):
+    """The block's derivatives of the smooth limits are those of CasADi's graph, at each switch."""
+    w = _core.LIMIT_WIDTH
+    x = np.array([-2 * w, -w, -w / 3, 0, w / 3, w, 0.5, 1 - w, 1 - w / 2, 1, 1 + w / 2, 1 + w])
+    z = cas.MX.sym("z")
+    derivatives = [_core.limit(z, 0.0, 1.0, inside=inside)]
+    for _ in range(3):
+        derivatives.append(cas.jacobian(derivatives[-1], z))
+    f = cas.Function("f", [z], derivatives)
+    expected = np.array([[float(d) for d in f(value)] for value in x]).T
+    np.testing.assert_array_equal(_core.limit(x, 0.0, 1.0, inside=inside), expected[0])
+    for result, expected_result in zip(
+        _casadi_block._limit_derivatives(x, 0.0, 1.0, inside), expected[1:], strict=True
+    ):
+        np.testing.assert_allclose(result, expected_result, rtol=1e-14, atol=1e-10)
 
 
 def test_more_points_than_a_block():
@@ -416,3 +434,13 @@ def test_steps_give_third_derivatives(name):
         expected_result = expected_result[:, _casadi_block._UE]
         scale = np.max(np.abs(expected_result), axis=0, initial=1e-300)
         np.testing.assert_allclose(result / scale, expected_result / scale, rtol=0, atol=1e-12)
+
+
+def test_aerosandbox_block_agrees():
+    """
+    AeroSandbox 4.5 and later use their own NeuralFoil block only if it gives NeuralFoil's results,
+    also beyond the physical limits of the inputs.
+    """
+    block = pytest.importorskip("aerosandbox.geometry.airfoil._neuralfoil_block")
+    block.agrees_with_neuralfoil.cache_clear()
+    assert all(block.agrees_with_neuralfoil(size) for size in nf.MODEL_SIZES)

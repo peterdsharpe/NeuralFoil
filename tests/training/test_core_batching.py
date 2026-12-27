@@ -69,8 +69,7 @@ def _separate_branch_reference(x, layers, distribution):
     return np.concatenate(
         [
             y_fused[..., 0:4],
-            np.clip(y_fused[..., 4:5], 0, 1),
-            np.clip(y_fused[..., 5:6], 0, 1),
+            _core.limit_transitions(y_fused[..., 4:6]),
             y_fused[..., 6:],
         ],
         axis=-1,

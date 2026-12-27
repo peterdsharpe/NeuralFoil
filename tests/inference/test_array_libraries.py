@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
+from neuralfoil import _core
 
 KULFAN_PARAMETERS = asb.KulfanAirfoil("naca2412").kulfan_parameters
 CONDITIONS = {"mach": 0.2, "n_crit": 7.0, "xtr_upper": 0.8, "xtr_lower": 0.9}
@@ -103,6 +104,34 @@ def test_gradients_match_the_complex_step(library, name, output):
     directions = np.eye(x.size).reshape(x.size, *x.shape)
     expected = [_imaginary_part(function, x, direction) for direction in directions]
     np.testing.assert_allclose(actual, expected, rtol=1e-9, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("TE_thickness", -0.0001), ("n_crit", -0.02), ("xtr_upper", 1.005), ("xtr_lower", -0.005)],
+)
+def test_gradients_in_the_smooth_limits(library, name, value):
+    """Just beyond the physical limits of the inputs, and near the ends of the transitions."""
+
+    def function(x):
+        if name == "TE_thickness":
+            return nf.get_aero_from_kulfan_parameters(
+                KULFAN_PARAMETERS | {name: x}, alpha=3.0, Re=1e6
+            )["CD"]
+        return nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS, alpha=3.0, Re=1e6, **{name: x}
+        )["CD"]
+
+    expected = _imaginary_part(function, np.asarray(value), 1.0)
+    assert expected != 0
+    np.testing.assert_allclose(library.gradient(function, value), expected, rtol=1e-9)
+
+    w = _core.LIMIT_WIDTH
+    x = np.array([-w, w / 3, w / 2, 0.5, 1 - w / 2, 1 - w / 3, 1 + w])
+    transitions = _imaginary_part(_core.limit_transitions, x, np.ones_like(x))
+    np.testing.assert_allclose(
+        library.gradient(lambda x: _core.limit_transitions(x).sum(), x), transitions, rtol=1e-12
+    )
 
 
 @pytest.mark.parametrize("output", ["CL", "CD", "CM"])

@@ -291,7 +291,9 @@ def get_aero_from_airfoil(
     "analysis_confidence" is then nearly zero, though for Mach numbers only from about 1.
 
     Values beyond a physical limit count as the limit, so their derivatives are zero: a negative
-    trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1.
+    trailing-edge thickness or ``n_crit``, or a forced transition before 0 or after 1. Just beyond
+    the limit (within 0.0002, 0.045 and 0.01), the derivatives fall smoothly to zero, so that they
+    are continuous. The transitions approach 0 and 1 smoothly, within 0.01.
 
     Args:
         airfoil: The name of any NACA 4-digit airfoil, such as "naca4412", or of any airfoil in the
