@@ -108,6 +108,27 @@ for shape, CD_xfoil in xfoil.items():
 
 For the smoothed shape, NeuralFoil follows XFoil closely at every angle. For the coordinates as given, it is far off at 8°, where the transition runs toward the leading edge and the drag rises by half within one degree. A tiny change of the shape moves this corner. So trust the shape of a polar more than a single point next to a corner. [When can I trust a NeuralFoil result?](../tutorials/trust.html) looks at such places in detail.
 
+**Lift slopes near 0° at low Reynolds numbers.** A derivative, such as a stability derivative, uses the slope of the lift curve. Near 0° and at low Reynolds numbers, the small networks get this slope least right.
+
+Below a Reynolds number of about 200,000, XFoil's lift curve often bends within a degree of 0°. There a [separation bubble](limits.qmd#low-reynolds) forms or moves: a short region where the air leaves the surface and comes back. These bends are XFoil's; a wind tunnel may not show them. We computed the slope over ±0.25° at 0° with XFoil 6.99, for the coordinates as given, and with NeuralFoil 0.4.8, both at `n_crit=9`. The 10 airfoils were the NACA 0009 and 0012, and the HT08, HT13, E168, E387, SD7037, AG35, RG15 and Clark Y. Where XFoil converged, its slope over ±0.25° was between −0.4 and 4.8 times its slope over ±5° at 50,000, and between 0.9 and 1.3 times at 1,000,000.
+
+The larger networks follow these bends closely, the small ones only roughly. The table gives the median difference, in either direction, from XFoil's slope over ±0.25°. A case where XFoil found no solution is left out: 1 of the 10 at 200,000 and at 1,000,000.
+
+| Reynolds number | xsmall | small | medium | large | xlarge |
+|:--|--:|--:|--:|--:|--:|
+| 50,000 | 29% | 23% | 7% | 5% | 3% |
+| 100,000 | 15% | 6% | 6% | 3% | 5% |
+| 200,000 | 10% | 3% | 3% | 3% | 2% |
+| 1,000,000 | 4% | 2% | 4% | 2% | 1% |
+
+Single airfoils can be far worse than the median. For the HT14, an airfoil for tails and fins, at 150,000, the slope of `"xsmall"` is 45% steeper than XFoil's, that of the default `"large"` 12%, and that of `"medium"` 4%. At 100,000, every size from `"small"` to `"xlarge"` missed by more than 25% for 2 of the 10. The slope between −5° and 5° is much safer: it was within 5% of XFoil's for every size, Reynolds number and airfoil where XFoil converged at both angles (6 to 8 of the 10).
+
+So, for a derivative near 0° at a Reynolds number of 200,000 or less:
+
+- Use `"large"`, the default, or `"xlarge"`. Avoid `"xsmall"`, and near 50,000 also `"small"`. In an optimization, `"large"` also fits the advice [below](#optimization).
+- If the result depends on the slope within a degree of 0°, check it with XFoil. Two sizes that disagree warn you, but two that agree can both be off.
+- If the angle of your aircraft changes by a few degrees, take the slope over that range, such as between −5° and 5°.
+
 ## How fast is it?
 
 These times are from the README as well. They were measured on eight cores of one server processor, **without fitting the shape**. XFoil ran one case at a time, with its default of 160 panels.
