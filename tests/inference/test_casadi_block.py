@@ -154,14 +154,18 @@ def test_at_and_beyond_the_limits(model_size):
 
 
 @pytest.mark.parametrize("include_boundary_layer", [False, True], ids=["scalars", "with BL"])
-def test_without_the_factors_of_the_confidence(include_boundary_layer):
+def test_usual_inputs(include_boundary_layer):
     """
-    At Mach numbers below 0.7 and for sides that don't cross, the factors of the confidence are 1
-    at every point, and the block leaves them out: its derivatives are still those of the graph,
-    also along the Mach number.
+    Within the limits of the inputs, at Mach numbers below 0.7 and for sides that don't cross, the
+    limits are the inputs themselves, and the factors of the confidence 1, at every point. The
+    block takes shortcuts there: its derivatives are still those of the graph, also along these.
     """
     X = operating_points(7)
     X[NAMES.index("mach")] = np.linspace(0, 0.69, 7)
+    X[NAMES.index("TE_thickness")] = np.linspace(0, 0.01, 7)
+    X[NAMES.index("n_crit")] = np.linspace(0, 12, 7)
+    X[NAMES.index("xtr_upper")] = np.linspace(0, 1, 7)
+    X[NAMES.index("xtr_lower")] = 1.0
     compare(X, include_boundary_layer=include_boundary_layer)
 
 
@@ -181,6 +185,15 @@ def test_derivatives_of_the_limits(inside):
         _casadi_block._limit_derivatives(x, 0.0, 1.0, inside), expected[1:], strict=True
     ):
         np.testing.assert_allclose(result, expected_result, rtol=1e-14, atol=1e-10)
+    # The same where no point is in a blend, at once
+    beyond = (x < 0) | (x > 1) if inside else (x < -w) | (x > 1 + w)
+    outside = beyond | ((x >= w) & (x <= 1 - w) if inside else (x >= 0) & (x <= 1))
+    for result, expected_result in zip(
+        _casadi_block._limit_derivatives(x[outside], 0.0, 1.0, inside),
+        expected[1:, outside],
+        strict=True,
+    ):
+        np.testing.assert_array_equal(result, expected_result)
 
 
 @pytest.mark.parametrize("fraction", [0.6, 0.65, 1.0])

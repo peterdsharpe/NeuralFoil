@@ -426,6 +426,13 @@ def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool, third=True)
 def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False, third=True) -> tuple:
     """The first three derivatives of `_core.limit()`, the third None unless `third`."""
     d1, d2, d3 = np.ones_like(x), np.zeros_like(x), np.zeros_like(x) if third else None
+    if lower is not None and upper is not None:
+        # As usual, no point in a blend, where `_at_least()` has u in [-w, 0), or [0, w) inside:
+        # then the slope is 1 within the limits and 0 beyond, and the higher derivatives 0
+        w, u, u_upper = _core.LIMIT_WIDTH, x - lower, upper - x  # For x above lower, as needed
+        start, stop = (0.0, w) if inside else (-w, 0.0)
+        if np.all(((u < start) | (u >= stop)) & ((u_upper < start) | (u_upper >= stop))):
+            return np.where((u >= stop) & (u_upper >= stop), 1.0, 0.0), d2, d3
     if lower is not None:
         d1, d2, d3 = _at_least_derivatives(x, lower, inside, third)
     if upper is not None:
