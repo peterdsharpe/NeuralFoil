@@ -548,35 +548,50 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         y[:, transitions], 0.0, 1.0, inside=True
     )
 
-    ### The confidence is lower beyond the Mach numbers of the training data
+    ### The confidence is lower beyond the Mach numbers of the training data, and for airfoils
+    # whose sides cross. Where neither happens at any point, a factor is exactly 1 with derivatives
+    # 0, also for active inputs, so its steps are left out, with the same results bit for bit. They
+    # stay where P has inf or NaN, whose products with the factors' zero slopes are NaN.
     d = _decoder(n_outputs)
-    mach = s.linear(inputs, d.mach)
-    excess = np.asarray(mach.value) - _spec.MAX_MACH
-    sd = _spec.MACH_STANDARD_DEVIATION
-    e = _core._at_least_zero(excess) / sd
-    f = _core.mach_factor(np.asarray(mach.value))
-    mach_factor = s.elementwise(
-        mach,
-        f,
-        -2 * e / sd * f,
-        np.where(excess < 0, 0.0, (4 * e**2 - 2) / sd**2 * f),
-        (12 * e - 8 * e**3) / sd**3 * f,
-    )
-    ### And for airfoils whose sides cross: see `_core.crossing_factor()`
-    thickness = s.linear(latent.x, _core.THICKNESS_MATRIX, _core.CROSSING_TOLERANCE)  # Plus it
-    a, u = _core.CROSSING_ONSET, -np.asarray(thickness.value)  # u: the crossing beyond it
-    is_crossing = u > a / 600
-    u = np.where(is_crossing, u, 1.0)
-    exp, v = np.where(is_crossing, np.exp(-a / u), 0.0), a / u
-    terms = s.elementwise(  # u^2 exp(-a / u), and its derivatives by the thickness, -d/du
-        thickness, exp * u**2, -exp * (2 * u + a), exp * (2 + 2 * v + v**2), -exp * v**3 / u
-    )
-    excess = s.linear(terms, d.total)
-    e, s2 = np.asarray(excess.value), _core.CROSSING_SCALE**2
-    f = 1 / (1 + e / s2)
-    crossing_factor = s.elementwise(excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3)
+    factors = []
+    is_finite = np.isfinite(P).all()
+    if not (is_finite and np.all(_multiply(np.asarray(inputs.value), d.mach) < _spec.MAX_MACH)):
+        mach = s.linear(inputs, d.mach)
+        excess = np.asarray(mach.value) - _spec.MAX_MACH
+        sd = _spec.MACH_STANDARD_DEVIATION
+        e = _core._at_least_zero(excess) / sd
+        f = _core.mach_factor(np.asarray(mach.value))
+        factors.append(
+            s.elementwise(
+                mach,
+                f,
+                -2 * e / sd * f,
+                np.where(excess < 0, 0.0, (4 * e**2 - 2) / sd**2 * f),
+                (12 * e - 8 * e**3) / sd**3 * f,
+            )
+        )
+    ### See `_core.crossing_factor()`. Crossings count from a / 600 on: the test leaves out the
+    # factor below half of that, so that a recorder whose products round differently sees none.
+    a = _core.CROSSING_ONSET
+    thickness = _multiply(np.asarray(latent.x.value), _core.THICKNESS_MATRIX)
+    if not (is_finite and np.all(thickness + _core.CROSSING_TOLERANCE > -a / 1200)):
+        thickness = s.linear(latent.x, _core.THICKNESS_MATRIX, _core.CROSSING_TOLERANCE)  # Plus it
+        u = -np.asarray(thickness.value)  # The crossing beyond it
+        is_crossing = u > a / 600
+        u = np.where(is_crossing, u, 1.0)
+        exp, v = np.where(is_crossing, np.exp(-a / u), 0.0), a / u
+        terms = s.elementwise(  # u^2 exp(-a / u), and its derivatives by the thickness, -d/du
+            thickness, exp * u**2, -exp * (2 * u + a), exp * (2 + 2 * v + v**2), -exp * v**3 / u
+        )
+        excess = s.linear(terms, d.total)
+        e, s2 = np.asarray(excess.value), _core.CROSSING_SCALE**2
+        f = 1 / (1 + e / s2)
+        factors.append(s.elementwise(excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3))
 
-    Q = s.linear(s.multiply(mach_factor, crossing_factor), d.to_confidence, d.constant)
+    Q = None  # Without factors and the boundary layer, 1
+    if factors:
+        factor = s.multiply(*factors) if len(factors) == 2 else factors[0]
+        Q = s.linear(factor, d.to_confidence, d.constant)
 
     if include_boundary_layer:
         ### The boundary layer: (10^t - offset) / (sqrt(ue^2 + floor^2) * Re) and H_ref * exp(h)
@@ -601,9 +616,15 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         Re = s.linear(inputs, d.Re)
         R = np.asarray(Re.value)
         one_over_Re = s.elementwise(Re, 1 / R, -1 / R**2, 2 / R**3, -6 / R**4)
-        Q = s.add(Q, s.linear(s.multiply(one_over_denominator, one_over_Re), d.to_theta))
+        product = s.multiply(one_over_denominator, one_over_Re)
+        if Q is None:
+            Q = s.linear(product, d.to_theta, d.constant + d.to_confidence[0])
+        else:
+            Q = s.add(Q, s.linear(product, d.to_theta))
 
-    outputs = s.multiply(s.elementwise(latent.outputs, P, dP, ddP, dddP), Q)
+    outputs = s.elementwise(latent.outputs, P, dP, ddP, dddP)
+    if Q is not None:
+        outputs = s.multiply(outputs, Q)
     return Outputs(outputs, latent.ue_over_vinf)
 
 
