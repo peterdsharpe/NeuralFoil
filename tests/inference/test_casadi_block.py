@@ -153,6 +153,18 @@ def test_at_and_beyond_the_limits(model_size):
     compare(X, model_size=model_size)
 
 
+@pytest.mark.parametrize("include_boundary_layer", [False, True], ids=["scalars", "with BL"])
+def test_without_the_factors_of_the_confidence(include_boundary_layer):
+    """
+    At Mach numbers below 0.7 and for sides that don't cross, the factors of the confidence are 1
+    at every point, and the block leaves them out: its derivatives are still those of the graph,
+    also along the Mach number.
+    """
+    X = operating_points(7)
+    X[NAMES.index("mach")] = np.linspace(0, 0.69, 7)
+    compare(X, include_boundary_layer=include_boundary_layer)
+
+
 @pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
 def test_derivatives_of_the_limits(inside):
     """The block's derivatives of the smooth limits are those of CasADi's graph, at each switch."""
@@ -523,6 +535,46 @@ def test_steps_give_third_derivatives(name):
         expected_result = expected_result[:, _casadi_block._UE]
         scale = np.max(np.abs(expected_result), axis=0, initial=1e-300)
         np.testing.assert_allclose(result / scale, expected_result / scale, rtol=0, atol=1e-12)
+
+
+class _SecondOrderRecorder(_JetRecorder):
+    """A recorder without third derivatives, which keeps what the steps pass for them."""
+
+    has_third_derivatives = False
+
+    def __init__(self):
+        self.passed = []
+
+    def elementwise(self, x, y, dy, ddy, dddy):
+        self.passed.append(dddy)
+        return super().elementwise(x, y, dy, ddy, 0.0)
+
+    def square(self, x):  # Its own steps, which pass no third derivatives either
+        return super().elementwise(x, x.value**2, 2 * x.value, 2.0, 0.0)
+
+    def squareplus(self, x):
+        r = np.sqrt(x.value**2 + 1)
+        y = 0.5 * (x.value + r)
+        return super().elementwise(x, y, y / r, 0.5 / r**3, 0.0)
+
+
+def test_steps_leave_out_third_derivatives():
+    """
+    The steps pass None for the third derivatives to a recorder with `has_third_derivatives =
+    False`, and the same values and first and second derivatives.
+    """
+    X = operating_points(5)
+    X[NAMES.index("mach")] = [0.5, 0.69, 0.7, 0.75, 1.2]
+    results = []
+    for s in (_JetRecorder(), _SecondOrderRecorder()):
+        inputs = s.input(X.T, np.eye(len(NAMES))[None, [0]].repeat(5, axis=0))
+        latent = _casadi_block.network(
+            s, _casadi_block.encode_inputs(s, inputs), "xsmall", include_boundary_layer=True
+        )
+        results.append(_casadi_block.decode_outputs(s, latent, inputs, "xsmall").outputs)
+    assert s.passed and all(dddy is None for dddy in s.passed)
+    for expected, result in zip(results[0][:3], results[1][:3], strict=True):
+        np.testing.assert_array_equal(result, expected)
 
 
 def test_aerosandbox_block_agrees():

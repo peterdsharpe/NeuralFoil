@@ -93,6 +93,9 @@ class Recorder(Protocol):
     """
     The primitives of a recorder, such as `_Sweep`, that the steps of NeuralFoil use. Each takes and
     returns variables of the recorder's own kind.
+
+    A recorder can also have `has_third_derivatives = False`: then the steps pass None for the
+    dddy of `elementwise()`, and save the time to compute them. Without it, they pass them.
     """
 
     def input(self, value: np.ndarray, slopes: np.ndarray) -> Any: ...
@@ -163,6 +166,8 @@ class _Sweep:
     Each method takes variables and returns a new one, with its value and slopes. Then `hessian()`
     goes backwards through these steps and sums up their curvatures.
     """
+
+    has_third_derivatives = False  # Whether `elementwise()` takes dddy, see `Recorder`
 
     def __init__(self):
         self.steps = []
@@ -373,13 +378,15 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
         ),
         axis=-1,
     )
-    dy, ddy, dddy = np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
+    third = getattr(s, "has_third_derivatives", True)
+    dy, ddy, dddy = np.ones_like(y), np.zeros_like(y), np.zeros_like(y) if third else None
 
     # The derivatives of `_core.limit(scale * x + shift, lower, upper)`, of all columns at once
     scale, shift, lower, upper = _LIMITS
-    derivatives = _limit_derivatives(scale * v[:, _LIMITED] + shift, lower, upper)
+    derivatives = _limit_derivatives(scale * v[:, _LIMITED] + shift, lower, upper, third=third)
     for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
-        d[:, _LIMITED] = scale**order * d_limit
+        if d is not None:
+            d[:, _LIMITED] = scale**order * d_limit
 
     # sin(2a), cos(a) and 1 - cos(a)^2, of a in degrees
     k = np.pi / 180
@@ -388,17 +395,22 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     a = slices["alpha",].start
     dy[:, a : a + 3] = np.stack([2 * k * cos_2a, -k * sin, k * sin_2a], axis=-1)
     ddy[:, a : a + 3] = np.stack([-4 * k**2 * sin_2a, -(k**2) * cos, 2 * k**2 * cos_2a], axis=-1)
-    dddy[:, a : a + 3] = np.stack([-8 * k**3 * cos_2a, k**3 * sin, -4 * k**3 * sin_2a], axis=-1)
+    if third:
+        dddy[:, a : a + 3] = np.stack([-8 * k**3 * cos_2a, k**3 * sin, -4 * k**3 * sin_2a], axis=-1)
 
     column = slices["Re",].start
     dy[:, column] = 1 / (_spec.LN_RE_SCALE * Re)
     ddy[:, column] = -1 / (_spec.LN_RE_SCALE * Re**2)
-    dddy[:, column] = 2 / (_spec.LN_RE_SCALE * Re**3)
+    if third:
+        dddy[:, column] = 2 / (_spec.LN_RE_SCALE * Re**3)
     return s.elementwise(u, y, dy, ddy, dddy)
 
 
-def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool) -> tuple[np.ndarray, ...]:
-    """The derivatives of `_core._at_least()`, as CasADi's graph of it has them at the switches."""
+def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool, third=True) -> tuple:
+    """
+    The derivatives of `_core._at_least()`, as CasADi's graph of it has them at the switches. The
+    third is None unless `third`.
+    """
     w, u = _core.LIMIT_WIDTH, x - lower
     if inside:
         is_blend = ~(u < 0) & ~(u >= w)  # NaN counts as in the blend, as in the graph
@@ -408,18 +420,21 @@ def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool) -> tuple[np
         is_blend = ~(u < -w) & ~(u >= 0)
         d1 = np.where(u >= 0, 1.0, np.where(is_blend, (u + w) * (3 * u + w) / w**2, 0.0))
         d2, d3 = (6 * u + 4 * w) / w**2, 6 / w**2
-    return d1, np.where(is_blend, d2, 0.0), np.where(is_blend, d3, 0.0)
+    return d1, np.where(is_blend, d2, 0.0), np.where(is_blend, d3, 0.0) if third else None
 
 
-def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False) -> tuple:
-    """The first three derivatives of `_core.limit()`."""
-    d1, d2, d3 = np.ones_like(x), np.zeros_like(x), np.zeros_like(x)
+def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False, third=True) -> tuple:
+    """The first three derivatives of `_core.limit()`, the third None unless `third`."""
+    d1, d2, d3 = np.ones_like(x), np.zeros_like(x), np.zeros_like(x) if third else None
     if lower is not None:
-        d1, d2, d3 = _at_least_derivatives(x, lower, inside)
+        d1, d2, d3 = _at_least_derivatives(x, lower, inside, third)
     if upper is not None:
-        e1, e2, e3 = _at_least_derivatives(-_core.limit(x, lower, inside=inside), -upper, inside)
+        mirror = -_core.limit(x, lower, inside=inside)
+        e1, e2, e3 = _at_least_derivatives(mirror, -upper, inside, third)
         e2 = -e2  # Of the mirror image, -_at_least(-x)
-        d1, d2, d3 = e1 * d1, e2 * d1**2 + e1 * d2, e3 * d1**3 + 3 * e2 * d1 * d2 + e1 * d3
+        if third:
+            d3 = e3 * d1**3 + 3 * e2 * d1 * d2 + e1 * d3
+        d1, d2 = e1 * d1, e2 * d1**2 + e1 * d2
     return d1, d2, d3
 
 
@@ -532,21 +547,27 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     P = np.empty_like(y)
     for key_path, value in _core.decode_fields(y, include_boundary_layer).items():
         P[:, slices[key_path]] = np.reshape(value, (len(y), -1))
-    dP, ddP, dddP = np.ones_like(y), np.zeros_like(y), np.zeros_like(y)
+    third = getattr(s, "has_third_derivatives", True)
+    dP, ddP, dddP = np.ones_like(y), np.zeros_like(y), np.zeros_like(y) if third else None
 
     confidence = slices["analysis_confidence",].start
     t = np.tanh(y[:, confidence] / 2)  # The sigmoid is (1 + t) / 2
     dP[:, confidence] = (1 - t**2) / 4
     ddP[:, confidence] = -t * (1 - t**2) / 4
-    dddP[:, confidence] = -(1 - t**2) * (1 - 3 * t**2) / 8
+    if third:
+        dddP[:, confidence] = -(1 - t**2) * (1 - 3 * t**2) / 8
     CL, CD, CM = slices["CL",].start, slices["CD",].start, slices["CM",].start
     dP[:, CL], dP[:, CM] = 1 / _spec.CL_SCALE, 1 / _spec.CM_SCALE
-    dP[:, CD], ddP[:, CD], dddP[:, CD] = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None] * P[:, CD]
+    powers = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None] * P[:, CD]
+    for array, d_CD in zip((dP, ddP, dddP), powers, strict=True):
+        if array is not None:
+            array[:, CD] = d_CD
     transitions = slice(slices["transition", "upper"].start, slices["transition", "lower"].stop)
     P[:, transitions] = _core.limit_transitions(y[:, transitions])
-    dP[:, transitions], ddP[:, transitions], dddP[:, transitions] = _limit_derivatives(
-        y[:, transitions], 0.0, 1.0, inside=True
-    )
+    derivatives = _limit_derivatives(y[:, transitions], 0.0, 1.0, inside=True, third=third)
+    for array, d_limit in zip((dP, ddP, dddP), derivatives, strict=True):
+        if array is not None:
+            array[:, transitions] = d_limit
 
     ### The confidence is lower beyond the Mach numbers of the training data, and for airfoils
     # whose sides cross. Where neither happens at any point, a factor is exactly 1 with derivatives
@@ -567,7 +588,7 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
                 f,
                 -2 * e / sd * f,
                 np.where(excess < 0, 0.0, (4 * e**2 - 2) / sd**2 * f),
-                (12 * e - 8 * e**3) / sd**3 * f,
+                (12 * e - 8 * e**3) / sd**3 * f if third else None,
             )
         )
     ### See `_core.crossing_factor()`. Crossings count from a / 600 on: the test leaves out the
@@ -581,12 +602,20 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         u = np.where(is_crossing, u, 1.0)
         exp, v = np.where(is_crossing, np.exp(-a / u), 0.0), a / u
         terms = s.elementwise(  # u^2 exp(-a / u), and its derivatives by the thickness, -d/du
-            thickness, exp * u**2, -exp * (2 * u + a), exp * (2 + 2 * v + v**2), -exp * v**3 / u
+            thickness,
+            exp * u**2,
+            -exp * (2 * u + a),
+            exp * (2 + 2 * v + v**2),
+            -exp * v**3 / u if third else None,
         )
         excess = s.linear(terms, d.total)
         e, s2 = np.asarray(excess.value), _core.CROSSING_SCALE**2
         f = 1 / (1 + e / s2)
-        factors.append(s.elementwise(excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3))
+        factors.append(
+            s.elementwise(
+                excess, f, -(f**2) / s2, 2 * f**3 / s2**2, -6 * f**4 / s2**3 if third else None
+            )
+        )
 
     Q = None  # Without factors and the boundary layer, 1
     if factors:
@@ -596,12 +625,10 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     if include_boundary_layer:
         ### The boundary layer: (10^t - offset) / (sqrt(ue^2 + floor^2) * Re) and H_ref * exp(h)
         ln10, theta = np.log(10), P[:, _THETA] + _spec.RET_OFFSET
-        dP[:, _THETA], ddP[:, _THETA], dddP[:, _THETA] = (
-            ln10 * theta,
-            ln10**2 * theta,
-            ln10**3 * theta,
-        )
-        dP[:, _H] = ddP[:, _H] = dddP[:, _H] = P[:, _H]
+        theta_derivatives = ln10 * theta, ln10**2 * theta, ln10**3 * theta
+        for array, d_theta in zip((dP, ddP, dddP), theta_derivatives, strict=True):
+            if array is not None:
+                array[:, _THETA], array[:, _H] = d_theta, P[:, _H]
 
         ue = s.linear(latent.outputs, d.ue)
         u, floor = np.asarray(ue.value), _matrices(model_size).theta_denominator_floor
@@ -611,11 +638,11 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
             1 / r,
             -u / r**3,
             (2 * u**2 - floor**2) / r**5,
-            3 * u * (3 * floor**2 - 2 * u**2) / r**7,
+            3 * u * (3 * floor**2 - 2 * u**2) / r**7 if third else None,
         )
         Re = s.linear(inputs, d.Re)
         R = np.asarray(Re.value)
-        one_over_Re = s.elementwise(Re, 1 / R, -1 / R**2, 2 / R**3, -6 / R**4)
+        one_over_Re = s.elementwise(Re, 1 / R, -1 / R**2, 2 / R**3, -6 / R**4 if third else None)
         product = s.multiply(one_over_denominator, one_over_Re)
         if Q is None:
             Q = s.linear(product, d.to_theta, d.constant + d.to_confidence[0])
