@@ -429,7 +429,9 @@ def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False, thir
     if lower is not None and upper is not None:
         # As usual, no point in a blend, where `_at_least()` has u in [-w, 0), or [0, w) inside:
         # then the slope is 1 within the limits and 0 beyond, and the higher derivatives 0
-        w, u, u_upper = _core.LIMIT_WIDTH, x - lower, upper - x  # For x above lower, as needed
+        # upper - x stands for upper - limit(x): they differ only for x below lower, and give the same
+        # answer there for limits at least LIMIT_WIDTH apart, as all of NeuralFoil's are
+        w, u, u_upper = _core.LIMIT_WIDTH, x - lower, upper - x
         start, stop = (0.0, w) if inside else (-w, 0.0)
         if np.all(((u < start) | (u >= stop)) & ((u_upper < start) | (u_upper >= stop))):
             return np.where((u >= stop) & (u_upper >= stop), 1.0, 0.0), d2, d3
