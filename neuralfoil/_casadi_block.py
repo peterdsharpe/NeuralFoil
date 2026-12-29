@@ -360,18 +360,15 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     def column(*key_path: str) -> np.ndarray:
         return v[:, slices[key_path].start]
 
-    weights = {
-        key: [v[:, slices["kulfan_parameters", key].start + i] for i in range(8)]
-        for key in ("upper_weights", "lower_weights")
-    }
     alpha, Re = column("alpha"), column("Re")
     # As usual, every point is within the limits, which then return the inputs, with a slope of 1
     limited, (lowest, highest) = v[:, _LIMITED], _WITHIN_LIMITS
     within_limits = bool(((limited >= lowest) & (limited <= highest)).all())
-    y = np.stack(
+    y = np.array(  # With `.T`, this takes less time than `np.stack(..., axis=-1)`
         _core.encode_inputs(
             {
-                **weights,
+                "upper_weights": v.T[slices["kulfan_parameters", "upper_weights"]],
+                "lower_weights": v.T[slices["kulfan_parameters", "lower_weights"]],
                 "leading_edge_weight": column("kulfan_parameters", "leading_edge_weight"),
                 "TE_thickness": column("kulfan_parameters", "TE_thickness"),
             },
@@ -382,9 +379,8 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
             xtr_upper=column("xtr_upper"),
             xtr_lower=column("xtr_lower"),
             within_limits=within_limits,
-        ),
-        axis=-1,
-    )
+        )
+    ).T.copy()  # Contiguous for each point, for the matrix products
     third = getattr(s, "has_third_derivatives", True)
     dy, ddy, dddy = np.ones_like(y), np.zeros_like(y), np.zeros_like(y) if third else None
 
@@ -403,10 +399,10 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     sin, cos = np.sin(k * alpha), np.cos(k * alpha)
     sin_2a, cos_2a = np.sin(2 * k * alpha), np.cos(2 * k * alpha)
     a = slices["alpha",].start
-    dy[:, a : a + 3] = np.stack([2 * k * cos_2a, -k * sin, k * sin_2a], axis=-1)
-    ddy[:, a : a + 3] = np.stack([-4 * k**2 * sin_2a, -(k**2) * cos, 2 * k**2 * cos_2a], axis=-1)
+    dy[:, a : a + 3] = np.array([2 * k * cos_2a, -k * sin, k * sin_2a]).T
+    ddy[:, a : a + 3] = np.array([-4 * k**2 * sin_2a, -(k**2) * cos, 2 * k**2 * cos_2a]).T
     if third:
-        dddy[:, a : a + 3] = np.stack([-8 * k**3 * cos_2a, k**3 * sin, -4 * k**3 * sin_2a], axis=-1)
+        dddy[:, a : a + 3] = np.array([-8 * k**3 * cos_2a, k**3 * sin, -4 * k**3 * sin_2a]).T
 
     column = slices["Re",].start
     dy[:, column] = 1 / (_spec.LN_RE_SCALE * Re)
