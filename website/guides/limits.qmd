@@ -342,3 +342,5 @@ During training, the network learned one more thing for each case: whether XFoil
 | blunt bodies, but only weakly | how large an error is |
 
 So a low confidence is a good reason for doubt. A high confidence means only that NeuralFoil is probably close to XFoil, for the smoothed shape. It does not mean close to reality. If a lot depends on a result, check the final design with XFoil itself, and then with an experiment or a more detailed flow solver.
+
+The confidence also depends on the size. We computed it for a thin section, the NACA 0003, at 3° and a Reynolds number of 30,000. There, XFoil 6.99 found a solution in all of 230 tries with slightly different angles and Reynolds numbers. The confidence was 0.59 for `"xsmall"`, 0.82 for `"small"`, 0.91 for `"medium"`, 0.94 for `"large"` and 0.97 for `"xlarge"`. So if an optimization has a lower limit on the confidence, choose the limit for the size you use. For an airplane, set it for each wing separately: otherwise a thin tail can hold back the wing.
