@@ -389,7 +389,7 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
     if within_limits:
         dy[:, _LIMITED] = scale
     else:
-        derivatives = _limit_derivatives(scale * limited + shift, lower, upper, third=third)
+        _, *derivatives = _limit(scale * limited + shift, lower, upper, third=third)
         for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
             if d is not None:
                 d[:, _LIMITED] = scale**order * d_limit
@@ -429,28 +429,20 @@ def _at_least_derivatives(x: np.ndarray, lower: float, inside: bool, third=True)
     return d1, np.where(is_blend, d2, 0.0), np.where(is_blend, d3, 0.0) if third else None
 
 
-def _limit_derivatives(x: np.ndarray, lower=None, upper=None, inside=False, third=True) -> tuple:
-    """The first three derivatives of `_core.limit()`, the third None unless `third`."""
-    d1, d2, d3 = np.ones_like(x), np.zeros_like(x), np.zeros_like(x) if third else None
-    if lower is not None and upper is not None:
-        # As usual, no point in a blend, where `_at_least()` has u in [-w, 0), or [0, w) inside:
-        # then the slope is 1 within the limits and 0 beyond, and the higher derivatives 0
-        # upper - x stands for upper - limit(x): they differ only for x below lower, and give the same
-        # answer there for limits at least LIMIT_WIDTH apart, as all of NeuralFoil's are
-        w, u, u_upper = _core.LIMIT_WIDTH, x - lower, upper - x
-        start, stop = (0.0, w) if inside else (-w, 0.0)
-        if np.all(((u < start) | (u >= stop)) & ((u_upper < start) | (u_upper >= stop))):
-            return np.where((u >= stop) & (u_upper >= stop), 1.0, 0.0), d2, d3
-    if lower is not None:
-        d1, d2, d3 = _at_least_derivatives(x, lower, inside, third)
-    if upper is not None:
-        mirror = -_core.limit(x, lower, inside=inside)
-        e1, e2, e3 = _at_least_derivatives(mirror, -upper, inside, third)
-        e2 = -e2  # Of the mirror image, -_at_least(-x)
-        if third:
-            d3 = e3 * d1**3 + 3 * e2 * d1 * d2 + e1 * d3
-        d1, d2 = e1 * d1, e2 * d1**2 + e1 * d2
-    return d1, d2, d3
+def _limit(x: np.ndarray, lower, upper, inside=False, third=True) -> tuple:
+    """`_core.limit()` and its first three derivatives, the third None unless `third`."""
+    y = _core.limit_off_blends(x, lower, upper, inside)
+    if y is not None:
+        d2, d3 = np.zeros_like(x), np.zeros_like(x) if third else None
+        return y, np.where(y == x, 1.0, 0.0), d2, d3
+    d1, d2, d3 = _at_least_derivatives(x, lower, inside, third)
+    mirror = -_core.limit(x, lower, inside=inside)
+    e1, e2, e3 = _at_least_derivatives(mirror, -upper, inside, third)
+    e2 = -e2  # Of the mirror image, -_at_least(-x)
+    if third:
+        d3 = e3 * d1**3 + 3 * e2 * d1 * d2 + e1 * d3
+    y = _core.limit(-mirror, None, upper, inside=inside)
+    return y, e1 * d1, e2 * d1**2 + e1 * d2, d3
 
 
 class Latent(NamedTuple, Generic[V]):
@@ -578,11 +570,10 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         if array is not None:
             array[:, CD] = d_CD
     transitions = slice(slices["transition", "upper"].start, slices["transition", "lower"].stop)
-    P[:, transitions] = _core.limit_transitions(y[:, transitions])
-    derivatives = _limit_derivatives(y[:, transitions], 0.0, 1.0, inside=True, third=third)
-    for array, d_limit in zip((dP, ddP, dddP), derivatives, strict=True):
+    limits = _limit(y[:, transitions], 0.0, 1.0, inside=True, third=third)
+    for array, limit in zip((P, dP, ddP, dddP), limits, strict=True):
         if array is not None:
-            array[:, transitions] = d_limit
+            array[:, transitions] = limit
 
     ### The confidence is lower beyond the Mach numbers of the training data, and for airfoils
     # whose sides cross. Where neither happens at any point, a factor is exactly 1 with derivatives

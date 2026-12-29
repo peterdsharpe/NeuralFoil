@@ -169,6 +169,44 @@ def test_usual_inputs(include_boundary_layer):
     compare(X, include_boundary_layer=include_boundary_layer)
 
 
+def encode(X):
+    """The network's inputs for the inputs X [input, point] in the block, with all derivatives."""
+    n_inputs, n = X.shape
+    s = _casadi_block._Sweep()
+    x = _casadi_block.encode_inputs(
+        s, s.input(X.T, np.broadcast_to(np.eye(n_inputs), (n, n_inputs, n_inputs)))
+    )
+    return x.value, x.slopes, s.hessian(np.ones_like(x.value))
+
+
+def test_encoding_within_the_limits():
+    """
+    Where all points are within the limits of the inputs, and at them, the block leaves the limits
+    out. This gives the same bits as with one more point beyond them, for which it takes them.
+    """
+    X = operating_points(5)
+    X[NAMES.index("TE_thickness")] = 0.0, -0.0, 1e-300, 0.002, 0.01
+    X[NAMES.index("n_crit")] = 0.0, -0.0, 1e-16, 9.0, 12.0
+    X[NAMES.index("xtr_upper")] = 0.0, -0.0, 1e-300, 0.5, 1.0
+    X[NAMES.index("xtr_lower")] = 1.0, 1 - 1e-16, 0.995, 0.005, 0.0
+    for name, value in [("n_crit", -0.02), ("xtr_upper", 1.005), ("TE_thickness", np.inf)]:
+        beyond = X[:, -1:].copy()
+        beyond[NAMES.index(name)] = value
+        with np.errstate(invalid="ignore"):
+            together = encode(np.hstack([X, beyond]))
+        for result, expected in zip(encode(X), together, strict=True):
+            np.testing.assert_array_equal(result, expected[:-1])
+    kulfan = {
+        "upper_weights": X[:8],
+        "lower_weights": X[8:16],
+        "leading_edge_weight": X[16],
+        "TE_thickness": X[17],
+    }
+    np.testing.assert_array_equal(
+        encode(X)[0], np.stack(_core.encode_inputs(kulfan, *X[18:]), axis=-1)
+    )
+
+
 @pytest.mark.parametrize("inside", [False, True], ids=["outside", "inside"])
 def test_derivatives_of_the_limits(inside):
     """The block's derivatives of the smooth limits are those of CasADi's graph, at each switch."""
@@ -180,18 +218,18 @@ def test_derivatives_of_the_limits(inside):
         derivatives.append(cas.jacobian(derivatives[-1], z))
     f = cas.Function("f", [z], derivatives)
     expected = np.array([[float(d) for d in f(value)] for value in x]).T
-    np.testing.assert_array_equal(_core.limit(x, 0.0, 1.0, inside=inside), expected[0])
-    for result, expected_result in zip(
-        _casadi_block._limit_derivatives(x, 0.0, 1.0, inside), expected[1:], strict=True
-    ):
+    value, *derivatives = _casadi_block._limit(x, 0.0, 1.0, inside)
+    np.testing.assert_array_equal(value, expected[0])
+    np.testing.assert_array_equal(value, _core.limit(x, 0.0, 1.0, inside=inside))
+    for result, expected_result in zip(derivatives, expected[1:], strict=True):
         np.testing.assert_allclose(result, expected_result, rtol=1e-14, atol=1e-10)
     # The same where no point is in a blend, at once
     beyond = (x < 0) | (x > 1) if inside else (x < -w) | (x > 1 + w)
     outside = beyond | ((x >= w) & (x <= 1 - w) if inside else (x >= 0) & (x <= 1))
+    assert _core.limit_off_blends(x, 0.0, 1.0, inside) is None
+    assert _core.limit_off_blends(x[outside], 0.0, 1.0, inside) is not None
     for result, expected_result in zip(
-        _casadi_block._limit_derivatives(x[outside], 0.0, 1.0, inside),
-        expected[1:, outside],
-        strict=True,
+        _casadi_block._limit(x[outside], 0.0, 1.0, inside), expected[:, outside], strict=True
     ):
         np.testing.assert_array_equal(result, expected_result)
 

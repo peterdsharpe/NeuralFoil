@@ -92,6 +92,23 @@ def limit(
     return x
 
 
+def limit_off_blends(
+    x: np.ndarray, lower: float, upper: float, inside: bool = False
+) -> np.ndarray | None:
+    """
+    Return `limit()` of NumPy's x if no entry is in a blend, as usual, else None. Then it is a clip,
+    which takes less time, and its slopes are 1 where it returns x, and 0 elsewhere.
+    """
+    # In a blend, `_at_least()` has u in [-w, 0), or [0, w) inside. Here, upper - x stands for
+    # upper - limit(x): they differ only for x below lower, and give the same answer there for limits
+    # at least LIMIT_WIDTH apart, as all of NeuralFoil's are
+    u, u_upper = x - lower, upper - x
+    start, stop = (0.0, LIMIT_WIDTH) if inside else (-LIMIT_WIDTH, 0.0)
+    if np.all(((u < start) | (u >= stop)) & ((u_upper < start) | (u_upper >= stop))):
+        return x.clip(lower, upper)
+    return None
+
+
 def limit_transitions(x: Array) -> Array:
     """Limit the transition outputs to [0, 1]."""
     return limit(x, 0.0, 1.0, inside=True)

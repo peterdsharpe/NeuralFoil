@@ -84,7 +84,8 @@ def test_values_beyond_physical_limits_count_as_the_limit(model_size, key, value
         )
 
 
-def test_inputs_at_the_limits_are_unchanged():
+@pytest.mark.parametrize("within_limits", [False, True])
+def test_inputs_at_the_limits_are_unchanged(within_limits):
     columns = _core.encode_inputs(
         KULFAN | {"TE_thickness": np.array([0.0, 0.002])},
         alpha=0.0,
@@ -93,6 +94,7 @@ def test_inputs_at_the_limits_are_unchanged():
         n_crit=np.array([0.0, 9.0]),
         xtr_upper=np.array([0.0, 1.0]),
         xtr_lower=np.array([1.0, 0.0]),
+        within_limits=within_limits,
     )
     slices = _spec.INPUT_SLICES
     for key_path, expected in {
