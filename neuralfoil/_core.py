@@ -110,6 +110,8 @@ def encode_inputs(
     n_crit: Array | float,
     xtr_upper: Array | float,
     xtr_lower: Array | float,
+    *,
+    within_limits: bool = False,
 ) -> list[Array | float]:
     """
     Transform physical inputs into the schema-ordered input latent columns.
@@ -117,11 +119,16 @@ def encode_inputs(
     Values beyond a physical limit count as the limit. For example, a forced transition behind the
     trailing edge is none. The networks have never seen such values, and can give absurd results.
     Within `LIMIT_WIDTH` beyond the limit, in the units of the network's inputs, a smooth blend
-    keeps the slopes continuous.
+    keeps the slopes continuous. A caller that knows that all values are `within_limits`, where the
+    limits return them unchanged, can leave these out to save time.
 
     Columns are returned unstacked (each is a scalar or vector of case values),
     since vectorization/broadcasting policy is the caller's concern.
     """
+
+    def limited(x: Array, lower: float, upper: float | None = None) -> Array:
+        return x if within_limits else limit(x, lower, upper)
+
     return _spec.pack_columns(
         _spec.SCHEMA.inputs,
         {
@@ -135,16 +142,16 @@ def encode_inputs(
                 kulfan_parameters["leading_edge_weight"],
             ),
             ("kulfan_parameters", "TE_thickness"): (
-                limit(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
+                limited(kulfan_parameters["TE_thickness"] * _spec.TE_THICKNESS_SCALE, lower=0.0),
             ),
             ("alpha",): (sind(2 * alpha), cosd(alpha), 1 - cosd(alpha) ** 2),
             ("Re",): ((library(Re).log(Re) - _spec.LN_RE_CENTER) / _spec.LN_RE_SCALE,),
             ("mach",): (mach,),
             ("n_crit",): (
-                limit((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
+                limited((n_crit - _spec.N_CRIT_CENTER) / _spec.N_CRIT_SCALE, lower=N_CRIT_LIMIT),
             ),
-            ("xtr_upper",): (limit(xtr_upper, *XTR_LIMITS),),
-            ("xtr_lower",): (limit(xtr_lower, *XTR_LIMITS),),
+            ("xtr_upper",): (limited(xtr_upper, *XTR_LIMITS),),
+            ("xtr_lower",): (limited(xtr_lower, *XTR_LIMITS),),
         },
     )
 

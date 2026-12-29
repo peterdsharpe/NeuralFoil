@@ -343,6 +343,9 @@ _LIMITS = np.array(
         [np.inf, np.inf, _core.XTR_LIMITS[1], _core.XTR_LIMITS[1]],
     ]
 )
+# The same limits of the inputs themselves. No limit above is a large number here, so that inf, whose
+# derivatives are NaN, is not within them.
+_WITHIN_LIMITS = np.array([[0.0, 0.0, 0.0, 0.0], [1e9, 1e9, 1.0, 1.0]])
 
 
 def encode_inputs(s: Recorder, inputs: V) -> V:
@@ -361,7 +364,10 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
         key: [v[:, slices["kulfan_parameters", key].start + i] for i in range(8)]
         for key in ("upper_weights", "lower_weights")
     }
-    alpha, Re, n_crit = column("alpha"), column("Re"), column("n_crit")
+    alpha, Re = column("alpha"), column("Re")
+    # As usual, every point is within the limits, which then return the inputs, with a slope of 1
+    limited, (lowest, highest) = v[:, _LIMITED], _WITHIN_LIMITS
+    within_limits = bool(((limited >= lowest) & (limited <= highest)).all())
     y = np.stack(
         _core.encode_inputs(
             {
@@ -372,9 +378,10 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
             alpha=alpha,
             Re=Re,
             mach=column("mach"),
-            n_crit=n_crit,
+            n_crit=column("n_crit"),
             xtr_upper=column("xtr_upper"),
             xtr_lower=column("xtr_lower"),
+            within_limits=within_limits,
         ),
         axis=-1,
     )
@@ -383,10 +390,13 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
 
     # The derivatives of `_core.limit(scale * x + shift, lower, upper)`, of all columns at once
     scale, shift, lower, upper = _LIMITS
-    derivatives = _limit_derivatives(scale * v[:, _LIMITED] + shift, lower, upper, third=third)
-    for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
-        if d is not None:
-            d[:, _LIMITED] = scale**order * d_limit
+    if within_limits:
+        dy[:, _LIMITED] = scale
+    else:
+        derivatives = _limit_derivatives(scale * limited + shift, lower, upper, third=third)
+        for d, d_limit, order in zip((dy, ddy, dddy), derivatives, (1, 2, 3), strict=True):
+            if d is not None:
+                d[:, _LIMITED] = scale**order * d_limit
 
     # sin(2a), cos(a) and 1 - cos(a)^2, of a in degrees
     k = np.pi / 180
