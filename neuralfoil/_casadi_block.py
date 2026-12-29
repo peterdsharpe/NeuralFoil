@@ -502,6 +502,10 @@ class Outputs(NamedTuple, Generic[V]):
     if `network()` gave them."""
 
 
+# The factors of CD in its first three derivatives, as CD is exp(LN_CD_SCALE * its latent output + ...)
+_CD_POWERS = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None]
+
+
 class _Decoder(NamedTuple):
     """The constant matrices of `decode_outputs()` for `linear()`, of the inputs from the left."""
 
@@ -553,7 +557,7 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
     slices = _spec.OUTPUT_SLICES
     P = np.empty_like(y)
     for key_path, value in _core.decode_fields(y, include_boundary_layer).items():
-        P[:, slices[key_path]] = np.reshape(value, (len(y), -1))
+        P.T[slices[key_path]] = value.T  # Of one entry [point], or several [point, entry]
     third = getattr(s, "has_third_derivatives", True)
     dP, ddP, dddP = np.ones_like(y), np.zeros_like(y), np.zeros_like(y) if third else None
 
@@ -565,8 +569,7 @@ def decode_outputs(s: Recorder, latent: Latent[V], inputs: V, model_size: str) -
         dddP[:, confidence] = -(1 - t**2) * (1 - 3 * t**2) / 8
     CL, CD, CM = slices["CL",].start, slices["CD",].start, slices["CM",].start
     dP[:, CL], dP[:, CM] = 1 / _spec.CL_SCALE, 1 / _spec.CM_SCALE
-    powers = _spec.LN_CD_SCALE ** np.arange(1, 4)[:, None] * P[:, CD]
-    for array, d_CD in zip((dP, ddP, dddP), powers, strict=True):
+    for array, d_CD in zip((dP, ddP, dddP), _CD_POWERS * P[:, CD], strict=True):
         if array is not None:
             array[:, CD] = d_CD
     transitions = slice(slices["transition", "upper"].start, slices["transition", "lower"].stop)
