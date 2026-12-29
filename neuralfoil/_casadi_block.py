@@ -343,9 +343,9 @@ _LIMITS = np.array(
         [np.inf, np.inf, _core.XTR_LIMITS[1], _core.XTR_LIMITS[1]],
     ]
 )
-# The same limits of the inputs themselves. No limit above is a large number here, so that inf, whose
-# derivatives are NaN, is not within them.
-_WITHIN_LIMITS = np.array([[0.0, 0.0, 0.0, 0.0], [1e9, 1e9, 1.0, 1.0]])
+# The same limits of the inputs themselves, before the scale and the shift. No limit above is a large
+# number here, so that inf, whose derivatives are NaN, is not within them.
+_WITHIN_LIMITS = np.minimum((_LIMITS[2:] - _LIMITS[1]) / _LIMITS[0], 1e9)
 
 
 def encode_inputs(s: Recorder, inputs: V) -> V:
@@ -361,7 +361,7 @@ def encode_inputs(s: Recorder, inputs: V) -> V:
         return v[:, slices[key_path].start]
 
     alpha, Re = column("alpha"), column("Re")
-    # As usual, every point is within the limits, which then return the inputs, with a slope of 1
+    # Usually, every point is within the limits, which then return the inputs, with a slope of 1
     limited, (lowest, highest) = v[:, _LIMITED], _WITHIN_LIMITS
     within_limits = bool(((limited >= lowest) & (limited <= highest)).all())
     y = np.array(  # With `.T`, this takes less time than `np.stack(..., axis=-1)`
