@@ -371,6 +371,28 @@ def test_torch_keeps_the_device():
         np.testing.assert_allclose(x.cpu(), reference, rtol=1e-9)
 
 
+def test_torch_captures_a_cuda_graph():
+    """A graph repeats the work on the card without Python, so nothing may wait for the card."""
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("PyTorch finds no GPU.")
+
+    def lift_and_slope(alpha):
+        alpha = alpha.detach().clone().requires_grad_()
+        CL = nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, alpha, Re=1e6)["CL"]
+        return CL.detach(), torch.autograd.grad(CL.sum(), alpha)[0]
+
+    alpha = torch.tensor([-2.0, 3.0, 8.0], device="cuda")
+    lift_and_slope(alpha)  # So that NeuralFoil's weights are on the card
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        outputs = lift_and_slope(alpha)
+    alpha += 1
+    graph.replay()
+    for actual, expected in zip(outputs, lift_and_slope(alpha), strict=True):
+        torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+
+
 @pytest.mark.parametrize("output", OUTPUTS)
 def test_complex_step_matches_casadi(output):
     symbol = ca.MX.sym("alpha")

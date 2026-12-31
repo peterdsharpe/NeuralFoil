@@ -192,7 +192,10 @@ def _evaluate_graph(
     if xp is np:
         y_fused = _numpy_inference.evaluate_model(x, model, scalar_output=scalar_output)
     else:
-        layers = [(as_like(weight, x), as_like(bias, x)) for weight, bias in model.layers]
+        layers = [
+            (as_like(weight, x, is_constant=True), as_like(bias, x, is_constant=True))
+            for weight, bias in model.layers
+        ]
         output_flip = _spec.OUTPUT_FLIP
         if scalar_output:
             output_weight, output_bias = layers[-1]

@@ -6,6 +6,7 @@ operations in which the libraries differ.
 """
 
 import sys
+import weakref
 from collections.abc import Sequence
 from contextlib import AbstractContextManager, nullcontext
 from types import ModuleType
@@ -78,12 +79,65 @@ def library(value: Any) -> ModuleType:
     return array.__array_namespace__()  # The Python array API standard, which JAX follows
 
 
-def as_like(x: Array, like: Array) -> Array:
-    """Convert an array to the library, type, and device of another one. CasADi takes NumPy's."""
+def as_like(x: Array, like: Array, is_constant: bool = False) -> Array:
+    """
+    Convert an array to the library, type, and device of another one. CasADi takes NumPy's.
+
+    `is_constant` says that it is one of NeuralFoil's own arrays, such as a weight, which never
+    changes. Nobody may write to the result, which others can use, too.
+    """
     if is_torch(like):
+        if not is_torch(x) and like.is_cuda and not torch_is_compiling():
+            return _on_gpu(np.asarray(x), like.dtype, like.device, is_constant)
         return sys.modules["torch"].as_tensor(x, dtype=like.dtype, device=like.device)
     xp = library(like)
     return x if xp is np or is_casadi(like) else xp.asarray(x, dtype=like.dtype)
+
+
+# Copies of NumPy's arrays on a GPU: NeuralFoil's own arrays, and the last small ones, by their
+# contents. Each copy to the card takes longer than most operations there.
+_constants: dict[tuple, tuple[np.ndarray, Array]] = {}
+_small_arrays: dict[tuple, Array] = {}
+_MAX_SMALL_ARRAYS, _MAX_SMALL_BYTES = 2**11, 2**15
+
+
+def _on_gpu(x: np.ndarray, dtype: Any, device: Any, is_constant: bool) -> Array:
+    """
+    Copy an array to a GPU, once. While a CUDA graph is captured (`torch.cuda.graph()`), nothing may
+    wait for the card, so the graph then copies an array that is not there yet at each replay.
+    """
+    torch = sys.modules["torch"]
+    is_captured = torch.cuda.is_current_stream_capturing()
+    key, result = None, None
+    if is_constant:
+        key = (id(x), dtype, device)  # (Kept with the array, so that no other one gets its id)
+        result = _constants[key][1] if key in _constants else None
+    elif x.nbytes <= _MAX_SMALL_BYTES:
+        key = (x.tobytes(), x.shape, x.dtype, dtype, device)
+        result = _small_arrays.get(key)
+    if result is None:
+        # Not in a transform of `torch.func`, nor in inference mode, since others use it later
+        with torch._C._DisableFuncTorch(), torch.inference_mode(False):
+            result = torch.from_numpy(x.copy()).to(dtype)
+            if is_captured:
+                _keep_for_graph(result := result.pin_memory())
+                return result.to(device, non_blocking=True)
+            result = result.to(device)
+        if is_constant:
+            _constants[key] = x, result
+        elif key is not None:
+            _small_arrays[key] = result
+            if len(_small_arrays) > _MAX_SMALL_ARRAYS:
+                del _small_arrays[next(iter(_small_arrays))]
+    if is_captured:
+        _keep_for_graph(result)
+    return result
+
+
+def _keep_for_graph(x: Array) -> None:
+    """Keep a tensor, which the CUDA graph being captured reads at each replay, as long as that."""
+    graph = sys.modules["torch"].cuda.CUDAGraph.get_currently_capturing_graph()
+    weakref.finalize(graph, lambda x: None, x).atexit = False
 
 
 def full_precision(x: Array) -> AbstractContextManager:
@@ -208,8 +262,12 @@ def flip_features(x: Array, flip: _spec.LatentFlip) -> Array:
         return x @ flip.matrix
     indices = flip.indices
     if is_torch(x):  # On a GPU, compiled training is 20% slower with indices from NumPy
-        indices = sys.modules["torch"].as_tensor(indices, device=x.device)
-    return x[..., indices] * as_like(flip.signs, x)
+        torch = sys.modules["torch"]
+        if x.is_cuda and not torch_is_compiling():
+            indices = _on_gpu(indices, torch.int64, x.device, is_constant=True)
+        else:
+            indices = torch.as_tensor(indices, device=x.device)
+    return x[..., indices] * as_like(flip.signs, x, is_constant=True)
 
 
 def stack_symmetry_branches(x: Array, x_flipped: Array) -> Array:
@@ -259,5 +317,5 @@ def squared_mahalanobis_distance(x: Array, mean: Array, whitener: Array) -> Arra
         whitened = (x - np.ones((x.shape[0], 1)) @ np.reshape(mean, (1, -1))) @ whitener.T
         return library(x).sum(whitened**2, axis=1)
     with full_precision(x):
-        whitened = (x - as_like(mean, x)) @ as_like(whitener, x).T
+        whitened = (x - as_like(mean, x, True)) @ as_like(whitener, x, True).T
         return library(x).sum(whitened**2, axis=-1)
