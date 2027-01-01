@@ -210,7 +210,8 @@ def _flip_permutation(matrix: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         np.sort(targets), np.arange(matrix.shape[1])
     ):
         raise ValueError("Flip matrix is not a signed permutation")
-    indices = np.empty(matrix.shape[1], dtype=np.intp)
+    # JAX 0.12 fails for constant 64-bit indices if its precision (`jax_enable_x64`) changes between calls
+    indices = np.empty(matrix.shape[1], dtype=np.int32)
     signs = np.empty(matrix.shape[1])
     indices[targets] = sources
     signs[targets] = matrix[sources, targets]

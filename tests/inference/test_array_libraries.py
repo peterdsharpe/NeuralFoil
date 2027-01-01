@@ -492,3 +492,25 @@ def test_a_type_that_declines_to_compute_neuralfoil(monkeypatch):
 def _keys(tree, path=()):
     for key, value in tree.items():
         yield from _keys(value, (*path, key)) if isinstance(value, dict) else [(*path, key)]
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["double_first", "single_first"])
+def test_jax_precision_changes_between_calls(first):
+    """One function traced in both precisions: JAX 0.12 fails here for constant 64-bit indices."""
+    jax = pytest.importorskip("jax")
+    before = jax.config.jax_enable_x64
+
+    def CL(alpha):
+        return nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS, alpha=alpha, Re=1e6, model_size="xsmall"
+        )["CL"]
+
+    alpha = np.arange(3.0)
+    try:
+        for double, transform in ((first, jax.jit), (not first, jax.vmap)):
+            jax.config.update("jax_enable_x64", double)
+            np.testing.assert_allclose(
+                transform(CL)(jax.numpy.asarray(alpha)), CL(alpha), rtol=1e-4
+            )
+    finally:
+        jax.config.update("jax_enable_x64", before)
