@@ -136,6 +136,8 @@ def get_aero_from_kulfan_parameters(
 
         if _casadi_block.is_in_optimization(inputs):  # One block in the graph, for speed
             evaluate = _casadi_block.evaluate
+    elif any(hasattr(type(value), "__neuralfoil__") for value in inputs):
+        evaluate = _evaluate_by_type
     results = evaluate(inputs, model_size, include_boundary_layer)
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     if library(inputs) is not np and not any(is_casadi(value) for value in inputs):
@@ -160,6 +162,35 @@ def get_aero_from_kulfan_parameters(
             include_boundary_layer=True,
         ),
     )
+
+
+def _evaluate_by_type(
+    inputs: list[Array], model_size: str, include_boundary_layer: bool
+) -> dict[str, Any]:
+    """
+    Let the type of an input compute NeuralFoil in one step, as AeroSandbox's unknowns of an
+    optimization do, with exact derivatives, or else evaluate the graph.
+
+    Such a type has a method ``__neuralfoil__(self, inputs, model_size, include_boundary_layer)``.
+    It gets the inputs in the order of `_casadi_block.INPUT_NAMES`, as `join()` gives them, and
+    returns `NotImplemented`, or the outputs of `_casadi_block.decode_outputs()`: an array whose last
+    axis has the outputs of `_casadi_block.OUTPUT_FIELDS` in their order (the first six without the
+    boundary layer), after the axes of the points. So NeuralFoil needs no import of its library.
+    """
+    for value in inputs:
+        method = getattr(type(value), "__neuralfoil__", None)
+        if method is None:
+            continue
+        y = method(value, inputs, model_size, include_boundary_layer)
+        if y is NotImplemented:
+            continue
+        fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
+        leaves = {}
+        for field in fields:
+            part = _spec.OUTPUT_SLICES[field.key_path]
+            leaves[field.key_path] = y[..., part if field.shape else part.start]
+        return _spec.tree_from_key_paths(leaves)
+    return _evaluate_graph(inputs, model_size, include_boundary_layer)
 
 
 def _evaluate_graph(
