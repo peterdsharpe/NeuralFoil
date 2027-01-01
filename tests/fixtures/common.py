@@ -1,5 +1,8 @@
 """Shared deterministic inputs and generated-row fixtures."""
 
+import inspect
+
+import aerosandbox as asb
 import numpy as np
 
 from neuralfoil import _spec
@@ -11,6 +14,13 @@ CAMBERED_KULFAN = {
     "TE_thickness": 0.002,
 }
 
+
+# The suffix of AeroSandbox's arguments and keys that are angles in degrees: "_deg" from 5.0 on
+DEG = (
+    "_deg"
+    if "alpha_deg" in inspect.signature(asb.Airfoil.get_aero_from_neuralfoil).parameters
+    else ""
+)
 
 # An optimized airfoil whose lower side lies above the upper one from x/c 0.5 to 0.85, by up to
 # 2.8% of the chord: no solver can analyze it

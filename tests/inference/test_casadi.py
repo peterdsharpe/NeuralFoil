@@ -45,6 +45,35 @@ def test_symbolic_evaluation_matches_numpy(include_boundary_layer):
         )
 
 
+def test_as_many_cases_as_stations_match_numpy():
+    """
+    With as many cases as the boundary layer has stations, columns of cases and rows of stations
+    could broadcast against each other. CasADi's matrices stay CasADi's, from any AeroSandbox.
+    """
+    alphas, Res = (
+        np.linspace(-5.0, 15.0, _spec.N_BL_POINTS),
+        np.geomspace(1e5, 1e7, _spec.N_BL_POINTS),
+    )
+    alpha, Re = casadi.MX.sym("alpha", len(alphas)), casadi.MX.sym("Re", len(Res))
+    symbolic = nf.get_aero_from_kulfan_parameters(
+        KULFAN, alpha=alpha, Re=Re, model_size=MODEL_SIZE, include_boundary_layer=True
+    )
+    numeric = nf.get_aero_from_kulfan_parameters(
+        KULFAN, alpha=alphas, Re=Res, model_size=MODEL_SIZE, include_boundary_layer=True
+    )
+    for field in _spec.SCHEMA.outputs:
+        value = _spec.get_key_path(symbolic, field.key_path)
+        assert isinstance(value, casadi.MX), field.key_path
+        graph = casadi.Function("f", [alpha, Re], [value])
+        np.testing.assert_allclose(
+            np.asarray(graph(alphas, Res)).reshape(len(alphas), -1),
+            np.reshape(_spec.get_key_path(numeric, field.key_path), (len(alphas), -1)),
+            rtol=1e-10,
+            atol=1e-12,
+            err_msg=".".join(field.key_path),
+        )
+
+
 def test_boundary_layer_costs_nothing_until_it_is_read():
     """AeroSandbox asks for the boundary layer, and then uses a third of it at most."""
     alpha = casadi.MX.sym("alpha", len(ALPHAS))
