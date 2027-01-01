@@ -362,9 +362,11 @@ def test_torch_mixed_precision_changes_nothing():
     assert all(torch.equal(aero[output], expected[output]) for output in OUTPUTS)
 
 
-def test_torch_traces_without_numbers_for_a_gpu():
-    """Also without a GPU: PyTorch traces a function with tensors that have no numbers."""
+def test_cuda_tensors_without_numbers():
+    """PyTorch traces functions with such tensors, also on a computer without a GPU."""
     torch = Torch().torch
+    if not torch.backends.cuda.is_built():
+        pytest.skip("needs a version of PyTorch for GPUs")
     from torch._subclasses import FakeTensorMode
 
     kept = dict(_arrays._on_gpu)
@@ -430,10 +432,13 @@ def test_cuda_graph(cuda, are_weights_there):
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
         outputs = function()
+    # Other data takes the memory that is free now: none that the graph still needs
+    others = [torch.full((3,), math.nan, dtype=x.dtype).pin_memory() for _ in range(100)]
     x *= 1.1
     for _ in range(2):
         graph.replay()
         torch.testing.assert_close(outputs, function())
+    del others
 
 
 @pytest.mark.parametrize("mode", ["inference_mode", "func.grad", "func.vmap", "FakeTensorMode"])
@@ -464,7 +469,10 @@ def test_cuda_first_call_in_a_mode(cuda, mode):
 
 
 def test_cuda_keeps_only_constants(cuda):
-    """Other inputs take no more memory, and nobody can write to what NeuralFoil keeps."""
+    """
+    NeuralFoil's own arrays stay on the GPU for later calls, and nobody can write to them. Other
+    inputs take no more memory.
+    """
     torch = cuda
     options = {"Re": 1e6, "include_boundary_layer": True}
 
@@ -479,11 +487,12 @@ def test_cuda_keeps_only_constants(cuda):
         yield from _leaves(nf.get_aero_from_coordinates(coordinates, alpha, **options))
 
     expected = [x.clone() for x in results(1.0)]
-    n_kept = len(_arrays._on_gpu)
-    assert n_kept > 0
+    kept = dict(_arrays._on_gpu)
+    assert kept
     for x in results(1.1):
         x.fill_(7.0)
-    assert len(_arrays._on_gpu) == n_kept
+    assert len(_arrays._on_gpu) == len(kept)
+    assert all(_arrays._on_gpu[key] is value for key, value in kept.items())
     assert all(map(torch.equal, results(1.0), expected))
 
 

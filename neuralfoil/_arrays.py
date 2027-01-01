@@ -6,7 +6,6 @@ operations in which the libraries differ.
 """
 
 import sys
-import weakref
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
@@ -101,18 +100,16 @@ def as_like(x: Array, like: Array, dtype: Any = None) -> Array:
 def _copied_by_graph(x: np.ndarray, dtype: Any, device: Any) -> Array:
     """
     Copy an array to the GPU while a CUDA graph is captured (`torch.cuda.graph()`). Nothing may wait
-    for the GPU then, so each replay copies the array again, from memory that the graph keeps.
+    for the GPU then, so each replay copies the array again, from pinned memory, which PyTorch keeps
+    as long as the graph.
     """
     torch = sys.modules["torch"]
-    if not hasattr(torch.cuda.CUDAGraph, "get_currently_capturing_graph"):
+    if torch.__version__ < "2.11":  # It gives the pinned memory to others, and replays go wrong
         raise RuntimeError(
-            "Before PyTorch 2.12, NeuralFoil can only run in a CUDA graph if its inputs are numbers "
+            "Before PyTorch 2.11, NeuralFoil can only run in a CUDA graph if its inputs are numbers "
             "or tensors on the GPU, not arrays of NumPy."
         )
-    memory = torch.as_tensor(x, dtype=dtype).pin_memory()
-    graph = torch.cuda.CUDAGraph.get_currently_capturing_graph()
-    weakref.finalize(graph, lambda memory: None, memory).atexit = False
-    return memory.to(device, non_blocking=True)
+    return torch.as_tensor(x, dtype=dtype).pin_memory().to(device, non_blocking=True)
 
 
 # NeuralFoil's own arrays on each GPU, by identity, with the arrays themselves
