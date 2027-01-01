@@ -100,6 +100,37 @@ def get_aero_from_kulfan_parameters(
         >>> aero = nf.get_aero_from_kulfan_parameters(shape, alpha=5, Re=1e6)
         >>> print(f"CL = {aero['CL']:.2f}, CD = {aero['CD']:.4f}")
         CL = 1.01, CD = 0.0078
+
+    Notes:
+        This part is for authors of array libraries. An array type can run NeuralFoil itself, in one
+        step, as the variables of an AeroSandbox 5 optimization will. It then has a method
+        ``__neuralfoil__(self, inputs, model_size, include_boundary_layer, **options)``. NeuralFoil
+        finds the type by its ``__array_namespace__()``, as in the Python array API standard, or as
+        a subclass of PyTorch's tensor. If no input is a matrix of CasADi, NeuralFoil calls the
+        method of each such input in turn, and takes the first answer that is not
+        ``NotImplemented``. Its arguments are:
+
+        - ``inputs``: a list of 24 inputs, in this order: "upper_weights_0" to "upper_weights_7",
+          "lower_weights_0" to "lower_weights_7", "leading_edge_weight", "TE_thickness", "alpha" (in
+          degrees), "Re", "mach", "n_crit", "xtr_upper", "xtr_lower". Each is a number or an array,
+          of NumPy or of the library. Their shapes can differ, and broadcast like NumPy arrays.
+        - ``model_size``: one of ``MODEL_SIZES``.
+        - ``include_boundary_layer``: a bool.
+        - ``options``: none so far. Later versions may pass some, by name. A method that gets an
+          option it does not know returns ``NotImplemented``.
+
+        The method returns ``NotImplemented``, or an array with the shape of the inputs, broadcast
+        together, and one more, last axis for the outputs. NeuralFoil takes them apart with
+        ``y[..., i]`` and slices. They must equal what NeuralFoil computes itself:
+
+        - 6 outputs: "analysis_confidence", "CL", "CD", "CM", and the transitions "upper" and
+          "lower".
+        - With the boundary layer, 192 more: "theta", "H" and "ue_over_vinf" of the upper side, each
+          at the 32 stations, and then the same of the lower side.
+
+        If every such input returns ``NotImplemented``, NeuralFoil computes in the library, as for
+        JAX. The method, and the names and the order of the inputs and outputs, stay the same
+        through all 0.4.x releases.
     """
     model_size = current_model_size(model_size)
     if model_size not in MODEL_SIZES:
@@ -136,6 +167,8 @@ def get_aero_from_kulfan_parameters(
 
         if _casadi_block.is_in_optimization(inputs):  # One block in the graph, for speed
             evaluate = _casadi_block.evaluate
+    elif any(hasattr(type(value), "__neuralfoil__") for value in inputs):
+        evaluate = _evaluate_by_type
     results = evaluate(inputs, model_size, include_boundary_layer)
     output_fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
     if library(inputs) is not np and not any(is_casadi(value) for value in inputs):
@@ -160,6 +193,34 @@ def get_aero_from_kulfan_parameters(
             include_boundary_layer=True,
         ),
     )
+
+
+def _evaluate_by_type(
+    inputs: list[Array], model_size: str, include_boundary_layer: bool
+) -> dict[str, Any]:
+    """
+    Let the type of an input compute NeuralFoil in one step, as AeroSandbox's unknowns of an
+    optimization do, with exact derivatives, or else evaluate the graph.
+
+    The method ``__neuralfoil__()`` of the type is specified in ``get_aero_from_kulfan_parameters()``:
+    it gets the inputs as `join()` gives them, in the order of `_casadi_block.INPUT_NAMES`, and
+    returns the outputs of `_casadi_block.decode_outputs()`, in the order of `OUTPUT_FIELDS`. So
+    NeuralFoil needs no import of the library.
+    """
+    for value in inputs:
+        method = getattr(type(value), "__neuralfoil__", None)
+        if method is None:
+            continue
+        y = method(value, inputs, model_size, include_boundary_layer)
+        if y is NotImplemented:
+            continue
+        fields = _spec.SCHEMA.outputs if include_boundary_layer else _spec.SCALAR_OUTPUT_FIELDS
+        leaves = {}
+        for field in fields:
+            part = _spec.OUTPUT_SLICES[field.key_path]
+            leaves[field.key_path] = y[..., part if field.shape else part.start]
+        return _spec.tree_from_key_paths(leaves)
+    return _evaluate_graph(inputs, model_size, include_boundary_layer)
 
 
 def _evaluate_graph(

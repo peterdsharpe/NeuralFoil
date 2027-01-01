@@ -15,7 +15,7 @@ from neuralfoil import _spec
 from neuralfoil._artifact import load_model_artifact
 from neuralfoil._geometry import fit_kulfan_parameters
 from neuralfoil.main import _MODEL_DIR
-from tests.fixtures.common import CAMBERED_KULFAN
+from tests.fixtures.common import CAMBERED_KULFAN, DEG
 
 ALPHA = 4.0
 RE = 2e6
@@ -209,7 +209,7 @@ def test_every_entry_point_passes_on_every_condition(airfoil, tmp_path):
     normalized = drawn.normalize(return_dict=True)
     expected = nf.get_aero_from_kulfan_parameters(
         normalized["airfoil"].to_kulfan_airfoil().kulfan_parameters,
-        alpha=ALPHA + normalized["rotation_angle"],
+        alpha=ALPHA + normalized[f"rotation_angle{DEG}"],
         Re=RE / normalized["scale_factor"],
         **conditions,
     )
@@ -406,7 +406,7 @@ def test_points_that_do_not_go_around_the_airfoil_raise(airfoil):
         with pytest.raises(ValueError, match="from trailing edge to trailing edge"):
             nf.get_aero_from_coordinates(coordinates, alpha=ALPHA, Re=RE)
 
-    blunt = asb.Airfoil("s4096").add_control_surface(deflection=60, hinge_point_x=0.75)
+    blunt = asb.Airfoil("s4096").add_control_surface(**{f"deflection{DEG}": 60}, hinge_point_x=0.75)
     nf.get_aero_from_airfoil(blunt, alpha=ALPHA, Re=RE)
 
 
