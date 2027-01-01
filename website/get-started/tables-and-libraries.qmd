@@ -249,7 +249,7 @@ alpha += 1  # New inputs go into the same tensor
 graph.replay()  # New results appear in slope and CD
 ```
 
-For these 1,000 angles, an NVIDIA GB300 takes 1.0 ms for `graph.replay()`, and 10.5 ms for an ordinary call. Everything except the numbers in `alpha` stays as it was recorded: the Reynolds number, the airfoil, and the number of angles.
+For these 1,000 angles, an NVIDIA GB300 takes about 1.1 ms for `graph.replay()`, and about 15 ms for an ordinary call. Everything except the numbers in `alpha` stays as it was recorded: the Reynolds number, the airfoil, and the number of angles.
 
 ## CasADi and AeroSandbox
 

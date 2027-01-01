@@ -104,7 +104,7 @@ def _copied_by_graph(x: np.ndarray, dtype: Any, device: Any) -> Array:
     as long as the graph.
     """
     torch = sys.modules["torch"]
-    if torch.__version__ < "2.11":  # It gives the pinned memory to others, and replays go wrong
+    if torch.__version__ < "2.11":  # There, pinned memory makes the capture fail
         raise RuntimeError(
             "Before PyTorch 2.11, NeuralFoil can only run in a CUDA graph if its inputs are numbers "
             "or tensors on the GPU, not arrays of NumPy."
