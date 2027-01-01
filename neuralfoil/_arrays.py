@@ -1,6 +1,6 @@
 """NeuralFoil computes in the array library of its inputs.
 
-NumPy, JAX, PyTorch, and CasADi (through ``aerosandbox.numpy``) share most functions, so the code
+NumPy, JAX, PyTorch, and CasADi (through ``_casadi_arrays``) share most functions, so the code
 asks for ``xp = library(x)`` and then calls ``xp.exp(x)``. This module has that dispatch, and the
 operations in which the libraries differ.
 """
@@ -73,9 +73,9 @@ def library(value: Any) -> ModuleType:
     if is_torch(array):
         return sys.modules["torch"]
     if is_casadi(array):
-        import aerosandbox.numpy
+        from neuralfoil import _casadi_arrays
 
-        return aerosandbox.numpy
+        return _casadi_arrays
     return array.__array_namespace__()  # The Python array API standard, which JAX follows
 
 
@@ -217,7 +217,7 @@ def rows(x: Any) -> tuple[Any, ...]:
 def stack_features(features: Sequence[Array]) -> Array:
     """Broadcast arrays to one shape, and stack them along a new last axis."""
     xp = library(features)
-    if xp is np or xp.__name__ == "aerosandbox.numpy":
+    if xp is np or xp.__name__ in ("neuralfoil._casadi_arrays", "aerosandbox.numpy"):
         # CasADi has no `broadcast_to`, and NumPy's is slow. A CasADi column has the shape (n, 1).
         shape = np.broadcast_shapes(*{x.shape[:1] if is_casadi(x) else x.shape for x in features})
         if xp is not np and len(shape) > 1:

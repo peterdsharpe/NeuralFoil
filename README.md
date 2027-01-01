@@ -237,6 +237,10 @@ dCD_dweights = np.ravel(dCD_dweights)  # CasADi returns its own matrix type
 
 Inside a `casadi.Opti` problem (as in AeroSandbox), NeuralFoil is one block whose derivatives come from NumPy. This makes exact Hessians several times faster, but such a problem can't be compiled (`jit=True`, `generate()`). With plain `MX` symbols, as above, NeuralFoil stays an ordinary CasADi graph.
 
+### Arrays of other libraries
+
+An array library can compute NeuralFoil itself, in one step, if its arrays have a method `__neuralfoil__()`. AeroSandbox 5 will use this to make NeuralFoil one block with exact derivatives in its optimizations. The [reference of `get_aero_from_kulfan_parameters()`](https://peterdsharpe.github.io/NeuralFoil/reference/get_aero_from_kulfan_parameters.html) specifies the method, which stays the same through all 0.4.x releases.
+
 ## Extended Features (transonics, post-stall, control surface deflections)
 
 NeuralFoil directly models subsonic Mach effects: pass `mach` to any analysis entry point. For features beyond that scope, consider using NeuralFoil via [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) (specifically, through [`asb.Airfoil.get_aero_from_neuralfoil()`](https://github.com/peterdsharpe/AeroSandbox/blob/8ad83aa4e4e40c503884c722143b7730c08089fa/aerosandbox/geometry/airfoil/airfoil.py#L607)). This provides several extensions:

@@ -13,6 +13,7 @@ import pytest
 
 import neuralfoil as nf
 from tests.fixtures.common import CAMBERED_KULFAN as KULFAN
+from tests.fixtures.common import DEG
 
 ALPHA = np.array([-4.0, 2.0, 9.0])
 KWARGS = dict(alpha=ALPHA, Re=1e6, mach=0.3, model_size="xsmall")
@@ -168,14 +169,14 @@ def test_released_aerosandbox_interface():
     airfoil = asb.Airfoil("naca4412")
     direct = nf.get_aero_from_airfoil(airfoil, alpha=ALPHA, Re=1e6, model_size="medium")
     conditions = dict(Re=1e6, model_size="medium", include_360_deg_effects=False)
-    aero = airfoil.get_aero_from_neuralfoil(alpha=ALPHA, **conditions)
+    aero = airfoil.get_aero_from_neuralfoil(**{f"alpha{DEG}": ALPHA}, **conditions)
     # Its compressibility correction changes the lift by 0.5% even at Mach 0, and it takes one of the
     # points as the leading edge.
     np.testing.assert_allclose(aero["CL"], direct["CL"], rtol=1e-2)
     np.testing.assert_allclose(aero["Top_Xtr"], direct["transition"]["upper"], atol=1e-2)
 
     alpha = casadi.MX.sym("alpha", len(ALPHA))
-    symbolic = airfoil.get_aero_from_neuralfoil(alpha=alpha, **conditions)
+    symbolic = airfoil.get_aero_from_neuralfoil(**{f"alpha{DEG}": alpha}, **conditions)
     Cpmin = casadi.Function("Cpmin", [alpha], [symbolic["Cpmin"]])(ALPHA)
     np.testing.assert_allclose(np.ravel(Cpmin), aero["Cpmin"], rtol=1e-8)
 
