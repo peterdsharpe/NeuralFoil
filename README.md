@@ -239,13 +239,7 @@ Inside a `casadi.Opti` problem (as in AeroSandbox), NeuralFoil is one block whos
 
 ### Arrays of other libraries
 
-An array library can compute NeuralFoil itself, in one step: AeroSandbox 5's optimizations do so, and make NeuralFoil one block with exact derivatives. `get_aero_from_kulfan_parameters()` (and so every entry point) calls `type(x).__neuralfoil__(x, inputs, model_size, include_boundary_layer, **options)` for an input `x` whose type has this method, with no `options` so far. It asks only if no input is a matrix of CasADi, each such input in their order, and takes the first answer that is not `NotImplemented`:
-
-- `inputs`: a list of the 24 inputs, each a number or an array of the cases: `"upper_weights_0"` to `"upper_weights_7"`, `"lower_weights_0"` to `"lower_weights_7"`, `"leading_edge_weight"`, `"TE_thickness"`, `"alpha"` (degrees), `"Re"`, `"mach"`, `"n_crit"`, `"xtr_upper"`, `"xtr_lower"`, in this order.
-- `model_size`: one of `nf.MODEL_SIZES`; `include_boundary_layer`: a bool.
-- `options`: later versions of NeuralFoil may pass more, by name. A method that gets one it does not know returns `NotImplemented`.
-
-The method returns `NotImplemented`, or an array whose last axis has the outputs, after the axes of the cases: `"analysis_confidence"`, `"CL"`, `"CD"`, `"CM"`, and the transitions `"upper"` and `"lower"`; with the boundary layer, 192 more, at the 32 stations each: `"theta"`, `"H"` and `"ue_over_vinf"` of the upper side, then the same of the lower side. The values must be NeuralFoil's own. NeuralFoil puts them in its dictionary; if every such input returns `NotImplemented`, it computes in the library itself. These names and the order of the inputs and outputs stay the same through all 0.4.x releases.
+An array library can compute NeuralFoil itself, in one step, if its arrays have a method `__neuralfoil__()`. AeroSandbox 5 will use this to make NeuralFoil one block with exact derivatives in its optimizations. The [reference of `get_aero_from_kulfan_parameters()`](https://peterdsharpe.github.io/NeuralFoil/reference/get_aero_from_kulfan_parameters.html) specifies the method, which stays the same through all 0.4.x releases.
 
 ## Extended Features (transonics, post-stall, control surface deflections)
 
