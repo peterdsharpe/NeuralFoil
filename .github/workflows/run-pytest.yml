@@ -76,8 +76,8 @@ jobs:
           .venv/bin/pytest --pyargs aerosandbox
 
   # NeuralFoil's tests with AeroSandbox 5, whose `aerosandbox.numpy` takes CasADi's matrices otherwise,
-  # from its branch `v5` until its release. Until then, this job may fail without a fault here: the
-  # branch is private (cloning it needs a token), and its names can still change.
+  # from its branch `v5` until its release. Until then, this job may fail without a fault here, since
+  # that branch still changes.
   aerosandbox-5-tests:
     runs-on: ubuntu-latest
     continue-on-error: true

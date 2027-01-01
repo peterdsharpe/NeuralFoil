@@ -81,7 +81,9 @@ def get_aero_from_kulfan_parameters(
     An array of another library can compute NeuralFoil itself, in one step, such as the unknowns of
     an AeroSandbox 5 optimization, which make it one block with exact derivatives. Its type then
     has a method ``__neuralfoil__(self, inputs, model_size, include_boundary_layer, **options)``,
-    which NeuralFoil calls for an input of that type, with no ``options`` so far:
+    which NeuralFoil calls for an input of that type, with no ``options`` so far. It asks only if no
+    input is a matrix of CasADi, each such input in their order, and takes the first answer that is
+    not ``NotImplemented``:
 
     - ``inputs``: a list of 24 inputs, each a number or an array (of NumPy, or of the library) of
       the cases, in this order: "upper_weights_0" to "upper_weights_7", "lower_weights_0" to
