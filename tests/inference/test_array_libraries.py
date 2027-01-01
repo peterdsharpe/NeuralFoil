@@ -4,8 +4,10 @@ NumPy's results are the reference for values, and its complex-step derivatives f
 have no truncation error.
 """
 
+import math
 import warnings
 from types import SimpleNamespace
+from typing import ClassVar
 
 import aerosandbox as asb
 import casadi as ca
@@ -13,7 +15,7 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
-from neuralfoil import _casadi_block, _core, main
+from neuralfoil import _casadi_block, _core, _spec, main
 from tests.fixtures.common import between_kulfan
 
 KULFAN_PARAMETERS = asb.KulfanAirfoil("naca2412").kulfan_parameters
@@ -385,13 +387,32 @@ def test_complex_step_matches_casadi(output):
     np.testing.assert_allclose(actual, [float(gradient(-5.0)), float(gradient(3.0))], rtol=1e-9)
 
 
+# The inputs and outputs of `__neuralfoil__()`, as `get_aero_from_kulfan_parameters()` says
+SPECIFIED_INPUTS = (
+    *(f"upper_weights_{i}" for i in range(8)),
+    *(f"lower_weights_{i}" for i in range(8)),
+    *("leading_edge_weight", "TE_thickness", "alpha", "Re", "mach"),
+    *("n_crit", "xtr_upper", "xtr_lower"),
+)
+SPECIFIED_OUTPUTS = [
+    *(((key,), 1) for key in ("analysis_confidence", "CL", "CD", "CM")),
+    *((("transition", side), 1) for side in ("upper", "lower")),
+    *(
+        (("boundary_layer", side, key), 32)
+        for side in ("upper", "lower")
+        for key in ("theta", "H", "ue_over_vinf")
+    ),
+]
+
+
 class Asks:
     """
     An array of another library whose type computes NeuralFoil in one step, as AeroSandbox's
-    unknowns of an optimization do, in a block: here with NumPy, from NeuralFoil's block steps.
+    unknowns of an optimization do, in a block: here with NumPy, from NeuralFoil's public function,
+    with the inputs and outputs as specified.
     """
 
-    calls = []
+    calls: ClassVar[list] = []
 
     def __init__(self, value):
         self.value = np.asarray(value, dtype=float)
@@ -403,16 +424,29 @@ class Asks:
     def __getitem__(self, i):
         return Asks(self.value[i])
 
-    def __neuralfoil__(self, inputs, model_size, include_boundary_layer):
-        from neuralfoil import _casadi_block
-
-        Asks.calls.append(inputs)
-        values = [x.value if isinstance(x, Asks) else x for x in inputs]
-        X = np.stack(np.broadcast_arrays(*[np.ravel(x) for x in values]))
-        model = _casadi_block._NeuralFoil(model_size, include_boundary_layer)
-        outputs, _ = model.run(X.tobytes(), X.shape[1], ())
-        is_scalar = all(np.ndim(x) == 0 for x in values)
-        return Asks(outputs.value[0] if is_scalar else outputs.value)
+    def __neuralfoil__(self, inputs, model_size, include_boundary_layer, **options):
+        Asks.calls.append((inputs, options))
+        values = [v.value if isinstance(v, Asks) else v for v in inputs]
+        x = dict(zip(SPECIFIED_INPUTS, values, strict=True))
+        shape = {
+            "upper_weights": [x[f"upper_weights_{i}"] for i in range(8)],
+            "lower_weights": [x[f"lower_weights_{i}"] for i in range(8)],
+            "leading_edge_weight": x["leading_edge_weight"],
+            "TE_thickness": x["TE_thickness"],
+        }
+        conditions = {
+            key: x[key] for key in ("alpha", "Re", "mach", "n_crit", "xtr_upper", "xtr_lower")
+        }
+        aero = nf.get_aero_from_kulfan_parameters(
+            shape,
+            **conditions,
+            model_size=model_size,
+            include_boundary_layer=include_boundary_layer,
+        )
+        outputs = SPECIFIED_OUTPUTS if include_boundary_layer else SPECIFIED_OUTPUTS[:6]
+        columns = [_spec.get_key_path(aero, path) for path, _ in outputs]
+        cases = np.shape(columns[0])
+        return Asks(np.concatenate([np.reshape(c, (*cases, -1)) for c in columns], axis=-1))
 
 
 ASKS_NAMESPACE = SimpleNamespace(
@@ -426,8 +460,8 @@ ASKS_NAMESPACE = SimpleNamespace(
 @pytest.mark.parametrize("alpha", [3.0, [-5.0, 3.0, 12.0]], ids=["one case", "three cases"])
 def test_a_type_that_computes_neuralfoil(include_boundary_layer, alpha):
     """
-    A type with `__neuralfoil__()` gets NeuralFoil's inputs in their order, and its outputs give the
-    results, with the same keys and shapes as NumPy's.
+    A type with `__neuralfoil__()` gets the inputs, and gives the outputs, that
+    `get_aero_from_kulfan_parameters()` specifies: the results have the keys and shapes of NumPy's.
     """
     Asks.calls.clear()
     options = dict(CONDITIONS, model_size="xsmall")
@@ -435,10 +469,11 @@ def test_a_type_that_computes_neuralfoil(include_boundary_layer, alpha):
     shape = dict(KULFAN_PARAMETERS, upper_weights=Asks(KULFAN_PARAMETERS["upper_weights"]))
     results = nf.get_aero_from_kulfan_parameters(shape, alpha=Asks(alpha), Re=1e6, **options)
     expected = nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, alpha=alpha, Re=1e6, **options)
-    [inputs] = Asks.calls
-    assert len(inputs) == len(_casadi_block.INPUT_NAMES)
+    [(inputs, passed)] = Asks.calls
+    assert _casadi_block.INPUT_NAMES == SPECIFIED_INPUTS and passed == {}
+    assert [(f.key_path, math.prod(f.shape)) for f in _spec.SCHEMA.outputs] == SPECIFIED_OUTPUTS
     assert all(isinstance(x, Asks) for x in inputs[:8]) and not isinstance(inputs[8], Asks)
-    np.testing.assert_array_equal(inputs[_casadi_block.INPUT_NAMES.index("alpha")].value, alpha)
+    np.testing.assert_array_equal(inputs[SPECIFIED_INPUTS.index("alpha")].value, alpha)
     leaves, expected_leaves = list(_leaves(results)), list(_leaves(expected))
     assert sorted(_keys(results)) == sorted(_keys(expected))
     for leaf, expected_leaf in zip(leaves, expected_leaves, strict=True):

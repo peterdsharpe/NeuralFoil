@@ -75,6 +75,26 @@ jobs:
         run: |
           .venv/bin/pytest --pyargs aerosandbox
 
+  # NeuralFoil's tests with AeroSandbox 5, whose `aerosandbox.numpy` takes CasADi's matrices otherwise,
+  # from its branch `v5` until its release. Until then, this job may fail without a fault here: the
+  # branch is private (cloning it needs a token), and its names can still change.
+  aerosandbox-5-tests:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Install with AeroSandbox 5
+        run: |
+          uv venv --python 3.14
+          uv pip install ".[test]" "aerosandbox[test] @ git+https://github.com/peterdsharpe/AeroSandbox@v5"
+          rm -r neuralfoil  # Otherwise, the tests would import this folder, not the installed package
+      - name: Test with pytest
+        run: |
+          .venv/bin/pytest tests/inference
+
   training-tests:
     runs-on: ubuntu-latest
 

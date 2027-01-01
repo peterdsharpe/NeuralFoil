@@ -78,6 +78,27 @@ def get_aero_from_kulfan_parameters(
     See ``get_aero_from_airfoil()`` for the arguments that are not explained here, and for the range
     in which the results are valid.
 
+    An array of another library can compute NeuralFoil itself, in one step, such as the unknowns of
+    an AeroSandbox 5 optimization, which make it one block with exact derivatives. Its type then
+    has a method ``__neuralfoil__(self, inputs, model_size, include_boundary_layer, **options)``,
+    which NeuralFoil calls for an input of that type, with no ``options`` so far:
+
+    - ``inputs``: a list of 24 inputs, each a number or an array (of NumPy, or of the library) of
+      the cases, in this order: "upper_weights_0" to "upper_weights_7", "lower_weights_0" to
+      "lower_weights_7", "leading_edge_weight", "TE_thickness", "alpha" (in degrees), "Re", "mach",
+      "n_crit", "xtr_upper", "xtr_lower".
+    - ``model_size``: one of ``MODEL_SIZES``. ``include_boundary_layer``: a bool.
+    - ``options``: later versions of NeuralFoil may pass more, by name. A method that gets an
+      option it does not know returns ``NotImplemented``.
+
+    It returns ``NotImplemented``, or an array whose last axis has NeuralFoil's outputs, after the
+    axes of the cases: 6 of them, "analysis_confidence", "CL", "CD", "CM", and the transitions
+    "upper" and "lower"; with the boundary layer 192 more, at the 32 stations each: "theta", "H",
+    and "ue_over_vinf" of the upper side, and then the same of the lower one. Its values must be
+    those that NeuralFoil computes itself. NeuralFoil returns them in its dictionary. If each such
+    input returns ``NotImplemented``, NeuralFoil computes in the library itself. These names and
+    the order of the inputs and outputs stay the same through all 0.4.x releases.
+
     Args:
         kulfan_parameters: The shape of the airfoil, as a dictionary with these keys:
 
@@ -171,11 +192,10 @@ def _evaluate_by_type(
     Let the type of an input compute NeuralFoil in one step, as AeroSandbox's unknowns of an
     optimization do, with exact derivatives, or else evaluate the graph.
 
-    Such a type has a method ``__neuralfoil__(self, inputs, model_size, include_boundary_layer)``.
-    It gets the inputs in the order of `_casadi_block.INPUT_NAMES`, as `join()` gives them, and
-    returns `NotImplemented`, or the outputs of `_casadi_block.decode_outputs()`: an array whose last
-    axis has the outputs of `_casadi_block.OUTPUT_FIELDS` in their order (the first six without the
-    boundary layer), after the axes of the points. So NeuralFoil needs no import of its library.
+    The method ``__neuralfoil__()`` of the type is specified in ``get_aero_from_kulfan_parameters()``:
+    it gets the inputs as `join()` gives them, in the order of `_casadi_block.INPUT_NAMES`, and
+    returns the outputs of `_casadi_block.decode_outputs()`, in the order of `OUTPUT_FIELDS`. So
+    NeuralFoil needs no import of the library.
     """
     for value in inputs:
         method = getattr(type(value), "__neuralfoil__", None)

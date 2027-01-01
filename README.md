@@ -237,6 +237,16 @@ dCD_dweights = np.ravel(dCD_dweights)  # CasADi returns its own matrix type
 
 Inside a `casadi.Opti` problem (as in AeroSandbox), NeuralFoil is one block whose derivatives come from NumPy. This makes exact Hessians several times faster, but such a problem can't be compiled (`jit=True`, `generate()`). With plain `MX` symbols, as above, NeuralFoil stays an ordinary CasADi graph.
 
+### Arrays of other libraries
+
+An array library can compute NeuralFoil itself, in one step: AeroSandbox 5's optimizations do so, and make NeuralFoil one block with exact derivatives. `get_aero_from_kulfan_parameters()` (and so every entry point) calls `type(x).__neuralfoil__(x, inputs, model_size, include_boundary_layer, **options)` for an input `x` whose type has this method, with no `options` so far:
+
+- `inputs`: a list of the 24 inputs, each a number or an array of the cases: `"upper_weights_0"` to `"upper_weights_7"`, `"lower_weights_0"` to `"lower_weights_7"`, `"leading_edge_weight"`, `"TE_thickness"`, `"alpha"` (degrees), `"Re"`, `"mach"`, `"n_crit"`, `"xtr_upper"`, `"xtr_lower"`, in this order.
+- `model_size`: one of `nf.MODEL_SIZES`; `include_boundary_layer`: a bool.
+- `options`: later versions of NeuralFoil may pass more, by name. A method that gets one it does not know returns `NotImplemented`.
+
+The method returns `NotImplemented`, or an array whose last axis has the outputs, after the axes of the cases: `"analysis_confidence"`, `"CL"`, `"CD"`, `"CM"`, and the transitions `"upper"` and `"lower"`; with the boundary layer, 192 more, at the 32 stations each: `"theta"`, `"H"` and `"ue_over_vinf"` of the upper side, then the same of the lower side. The values must be NeuralFoil's own. NeuralFoil puts them in its dictionary; if every such input returns `NotImplemented`, it computes in the library itself. These names and the order of the inputs and outputs stay the same through all 0.4.x releases.
+
 ## Extended Features (transonics, post-stall, control surface deflections)
 
 NeuralFoil directly models subsonic Mach effects: pass `mach` to any analysis entry point. For features beyond that scope, consider using NeuralFoil via [AeroSandbox](https://github.com/peterdsharpe/AeroSandbox) (specifically, through [`asb.Airfoil.get_aero_from_neuralfoil()`](https://github.com/peterdsharpe/AeroSandbox/blob/8ad83aa4e4e40c503884c722143b7730c08089fa/aerosandbox/geometry/airfoil/airfoil.py#L607)). This provides several extensions:
