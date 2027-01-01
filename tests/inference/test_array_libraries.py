@@ -382,3 +382,25 @@ def test_complex_step_matches_casadi(output):
     with warnings.catch_warnings(action="error"):
         actual = _imaginary_part(function, np.array([-5.0, 3.0]), 1.0)
     np.testing.assert_allclose(actual, [float(gradient(-5.0)), float(gradient(3.0))], rtol=1e-9)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["double_first", "single_first"])
+def test_jax_precision_changes_between_calls(first):
+    """One function traced in both precisions: JAX 0.12 fails here for constant 64-bit indices."""
+    jax = pytest.importorskip("jax")
+    before = jax.config.jax_enable_x64
+
+    def CL(alpha):
+        return nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS, alpha=alpha, Re=1e6, model_size="xsmall"
+        )["CL"]
+
+    alpha = np.arange(3.0)
+    try:
+        for double, transform in ((first, jax.jit), (not first, jax.vmap)):
+            jax.config.update("jax_enable_x64", double)
+            np.testing.assert_allclose(
+                transform(CL)(jax.numpy.asarray(alpha)), CL(alpha), rtol=1e-4
+            )
+    finally:
+        jax.config.update("jax_enable_x64", before)
