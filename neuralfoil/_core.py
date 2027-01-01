@@ -323,6 +323,7 @@ THICKNESS_MATRIX = _thickness_matrix()
 # Fits of thin trailing edges can dip to -0.00076 (m9, the worst of the UIUC airfoils), so crossings
 # by less than this, as a fraction of the chord, don't count.
 CROSSING_TOLERANCE = 0.001
+_CROSSING_TOLERANCES = np.full(len(CROSSING_X_POINTS), CROSSING_TOLERANCE)
 # Crossings beyond that start smoothly over about this much, as a fraction of the chord: they count
 # as u^2 exp(-ONSET / u), for a crossing u beyond the tolerance, so that every derivative is 0 at u = 0
 CROSSING_ONSET = 0.001
@@ -345,9 +346,8 @@ def crossing_factor(x: Array) -> Array:
     2 / sqrt(E).
     """
     xp = library(x)
-    tolerance = np.full(len(CROSSING_X_POINTS), CROSSING_TOLERANCE)
     u = -_arrays.linear(  # The crossings beyond the tolerance
-        x, _arrays.as_like(THICKNESS_MATRIX.T, x), _arrays.as_like(tolerance, x)
+        x, _arrays.constant(THICKNESS_MATRIX, x).T, _arrays.constant(_CROSSING_TOLERANCES, x)
     )
     is_crossing = u > CROSSING_ONSET / 600  # Below, the terms are under exp(-600), and 0 here
     u = xp.where(is_crossing, u, 1.0)  # A safe value where unused, so that gradients aren't NaN

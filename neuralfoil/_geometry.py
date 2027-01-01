@@ -10,14 +10,20 @@ import numpy as np
 from neuralfoil._arrays import (
     Array,
     as_like,
+    cholesky,
+    constant,
     full_precision,
+    inverse,
     is_casadi,
+    is_torch,
     join,
     library,
     numbers,
     torch_is_compiling,
 )
 from neuralfoil._spec import N_WEIGHTS_PER_SIDE
+
+_IDENTITY = np.eye(2 * N_WEIGHTS_PER_SIDE + 2)
 
 
 class Placement(NamedTuple):
@@ -104,7 +110,7 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     # the surface through the farthest point and its neighbors along parabolas.
     x_TE, y_TE = (x[..., :1] + x[..., -1:]) / 2, (y[..., :1] + y[..., -1:]) / 2
     points = xp.stack([x, y, (x - x_TE) ** 2 + (y - y_TE) ** 2])
-    index = as_like(np.arange(n_points), x)
+    index = xp.arange(n_points, device=x.device) if is_torch(x) else as_like(np.arange(n_points), x)
     nose = xp.argmax(points[2, ..., 1:-1], -1)[..., None] + 1
     previous, farthest, following = (
         xp.sum(xp.where(index == nose + i, points, 0.0), -1)[..., None] for i in (-1, 0, 1)
@@ -146,15 +152,15 @@ def _fit(coordinates: Any, conditions: Sequence[Any]) -> Array:
     # weights, so prefer small ones a little: this adds the rows of a small multiple of the identity.
     # Then make the columns orthonormal by two Cholesky factorizations, which a GPU can do for many
     # airfoils at once, unlike a QR or singular value decomposition.
-    identity = as_like(np.eye(2 * N_WEIGHTS_PER_SIDE + 2), x)
+    identity = constant(_IDENTITY, x)
     with full_precision(x):
         # NaN, or points far behind the trailing edge, must not raise an error for other airfoils.
         A = xp.nan_to_num(_shape_functions(xp.clip(x, 0, 1.1), is_upper)) / math.sqrt(n_points)
         ridge = xp.broadcast_to(1e-4 * identity, (*A.shape[:-2], *identity.shape))
         columns, transform = xp.concatenate([A, ridge], axis=-2), identity
         for _ in range(2):
-            factor = xp.linalg.cholesky(columns.mT @ columns + 1e-6 * identity)
-            columns, transform = (M @ xp.linalg.inv(factor).mT for M in (columns, transform))
+            factor = cholesky(columns.mT @ columns + 1e-6 * identity)
+            columns, transform = (M @ inverse(factor).mT for M in (columns, transform))
         A, y = columns[..., :n_points, :], y[..., None] / math.sqrt(n_points)
         projection = A.mT @ y
         projection = projection + A.mT @ (y - A @ projection)  # Undoes the effect of small weights

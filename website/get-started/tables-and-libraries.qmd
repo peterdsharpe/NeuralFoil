@@ -230,6 +230,27 @@ print(lift(torch.tensor([0.0, 5.0])))
 
 On a CPU, `torch.compile` needs a C++ compiler on your computer.
 
+On an NVIDIA GPU, a [CUDA graph](https://docs.pytorch.org/docs/stable/notes/cuda.html#cuda-graphs) is faster still. PyTorch records the work of one call, derivatives included, and the GPU then repeats it without Python:
+
+```python
+def drag_and_slope(alpha):
+    CD = nf.get_aero_from_airfoil("naca4412", alpha=alpha, Re=1e6)["CD"]
+    return CD.detach(), torch.autograd.grad(CD.sum(), alpha)[0]
+
+alpha = torch.linspace(-5, 10, 1000, device="cuda", requires_grad=True)
+drag_and_slope(alpha)  # PyTorch needs an ordinary call first
+
+graph = torch.cuda.CUDAGraph()
+with torch.cuda.graph(graph):
+    CD, slope = drag_and_slope(alpha)
+
+with torch.no_grad():
+    alpha += 1  # New inputs go into the same tensor
+graph.replay()  # New results appear in CD and slope
+```
+
+For these 1,000 angles, an NVIDIA GB300 takes XX ms for `graph.replay()`, and YY ms for an ordinary call. Everything except the numbers in `alpha` stays as it was recorded: the Reynolds number, the airfoil, and the number of angles.
+
 ## CasADi and AeroSandbox
 
 CasADi builds a formula from symbols, and can differentiate it. An optimizer needs exactly that. The easiest way to use it is `Opti` from AeroSandbox, which is already installed. Which angle gives the most lift for its drag?

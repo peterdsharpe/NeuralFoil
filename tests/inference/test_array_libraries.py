@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 import neuralfoil as nf
-from neuralfoil import _casadi_block, _core, _spec, main
+from neuralfoil import _arrays, _casadi_block, _core, _spec, main
 from tests.fixtures.common import between_kulfan
 
 KULFAN_PARAMETERS = asb.KulfanAirfoil("naca2412").kulfan_parameters
@@ -362,38 +362,129 @@ def test_torch_mixed_precision_changes_nothing():
     assert all(torch.equal(aero[output], expected[output]) for output in OUTPUTS)
 
 
-def test_torch_keeps_the_device():
+def test_torch_traces_without_numbers_for_a_gpu():
+    """Also without a GPU: PyTorch traces a function with tensors that have no numbers."""
+    torch = Torch().torch
+    from torch._subclasses import FakeTensorMode
+
+    kept = dict(_arrays._on_gpu)
+    with FakeTensorMode():
+        alpha = torch.zeros(3, device="cuda")
+        for aero in (
+            nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, alpha, Re=1e6),
+            nf.get_aero_from_coordinates(torch.zeros(50, 2, device="cuda"), alpha, Re=1e6),
+        ):
+            assert aero["CL"].device.type == "cuda" and aero["CL"].shape == (3,)
+    assert _arrays._on_gpu == kept  # Later calls need tensors with numbers
+
+
+@pytest.fixture
+def cuda(monkeypatch):
+    """
+    PyTorch, where NeuralFoil has not used the GPU yet. GitHub's tests have no GPU, so run these
+    tests on one before a release: ``pytest tests/inference -k cuda``.
+    """
     torch = Torch().torch
     if not torch.cuda.is_available():
         pytest.skip("needs a GPU")
+    monkeypatch.setattr(_arrays, "_on_gpu", {})
+    return torch
+
+
+def test_cuda_results_match_numpy(cuda):
     options = {"alpha": 3.0, "Re": 1e6, "include_boundary_layer": True}
-    actual = nf.get_aero_from_coordinates(torch.tensor(COORDINATES, device="cuda"), **options)
+    actual = nf.get_aero_from_coordinates(cuda.tensor(COORDINATES, device="cuda"), **options)
     expected = nf.get_aero_from_coordinates(COORDINATES, **options)
     for x, reference in zip(_leaves(actual), _leaves(expected), strict=True):
         assert x.device.type == "cuda"
         np.testing.assert_allclose(x.cpu(), reference, rtol=1e-9)
 
 
-def test_torch_captures_a_cuda_graph():
-    """A graph repeats the work on the card without Python, so nothing may wait for the card."""
-    torch = pytest.importorskip("torch")
-    if not torch.cuda.is_available():
-        pytest.skip("PyTorch finds no GPU.")
+def _drag_and_gradient(torch, x, coordinates):
+    """Of three airfoils that are `x` times as thick, at three angles that are `x` times as large."""
+    x = x.detach().clone().requires_grad_()
+    # Inputs of each kind: tensors, arrays of NumPy, and numbers
+    weights = {key: np.stack([value] * 3, -1) for key, value in KULFAN_PARAMETERS.items()}
+    alpha, mach = 3.0 * x, np.array([0.0, 0.1, 0.2])
+    coordinates = coordinates * torch.stack([x**0, x], -1)[:, None]
+    CD = (
+        nf.get_aero_from_kulfan_parameters(weights, alpha, Re=1e6, mach=mach)["CD"]
+        + nf.get_aero_from_coordinates(coordinates, alpha, Re=1e6, mach=mach)["CD"]
+    )
+    return CD.detach(), torch.autograd.grad(CD.sum(), x)[0]
 
-    def lift_and_slope(alpha):
-        alpha = alpha.detach().clone().requires_grad_()
-        CL = nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, alpha, Re=1e6)["CL"]
-        return CL.detach(), torch.autograd.grad(CL.sum(), alpha)[0]
 
-    alpha = torch.tensor([-2.0, 3.0, 8.0], device="cuda")
-    lift_and_slope(alpha)  # So that NeuralFoil's weights are on the card
+@pytest.mark.parametrize("are_weights_there", [True, False])
+def test_cuda_graph(cuda, are_weights_there):
+    """A graph repeats the work on the GPU without Python, so nothing may wait for the GPU."""
+    torch = cuda
+    x = torch.tensor([0.7, 1.0, 1.3], device="cuda", dtype=torch.float64)
+    coordinates = torch.tensor(COORDINATES, device="cuda")
+
+    def function():
+        return _drag_and_gradient(torch, x, coordinates)
+
+    function()  # PyTorch itself cannot capture the first call of some functions
+    if not are_weights_there:
+        _arrays._on_gpu.clear()
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
-        outputs = lift_and_slope(alpha)
-    alpha += 1
-    graph.replay()
-    for actual, expected in zip(outputs, lift_and_slope(alpha), strict=True):
-        torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
+        outputs = function()
+    x *= 1.1
+    for _ in range(2):
+        graph.replay()
+        torch.testing.assert_close(outputs, function())
+
+
+@pytest.mark.parametrize("mode", ["inference_mode", "func.grad", "func.vmap", "FakeTensorMode"])
+def test_cuda_first_call_in_a_mode(cuda, mode):
+    """What PyTorch does to the tensors of the first call must not stay with NeuralFoil's weights."""
+    torch = cuda
+    from torch._subclasses import FakeTensorMode
+
+    x = torch.tensor([0.7, 1.0, 1.3], device="cuda", dtype=torch.float64)
+
+    def CD(x):
+        return nf.get_aero_from_kulfan_parameters(KULFAN_PARAMETERS, 3.0 * x, Re=1e6)["CD"]
+
+    if mode == "inference_mode":
+        with torch.inference_mode():
+            CD(x)
+    elif mode == "func.grad":
+        torch.func.grad(lambda x: CD(x).sum())(x)
+    elif mode == "func.vmap":
+        torch.func.vmap(CD)(x)
+    else:
+        with FakeTensorMode() as fake:
+            CD(fake.from_tensor(x))
+    coordinates = torch.tensor(COORDINATES, device="cuda")
+    actual = _drag_and_gradient(torch, x, coordinates)
+    _arrays._on_gpu.clear()
+    torch.testing.assert_close(actual, _drag_and_gradient(torch, x, coordinates))
+
+
+def test_cuda_keeps_only_constants(cuda):
+    """Other inputs take no more memory, and nobody can write to what NeuralFoil keeps."""
+    torch = cuda
+    options = {"Re": 1e6, "include_boundary_layer": True}
+
+    def results(scale):
+        alpha = torch.tensor([1.0, 3.0], device="cuda")
+        weights = {key: np.multiply(value, scale) for key, value in KULFAN_PARAMETERS.items()}
+        coordinates = COORDINATES * [1.0, scale]
+        yield from _leaves(nf.get_aero_from_kulfan_parameters(weights, alpha, **options))
+        yield from _leaves(nf.get_aero_from_coordinates(coordinates, alpha, **options))
+        alpha = alpha[:, None].expand(-1, 3)
+        coordinates = torch.tensor(np.stack([coordinates] * 3), device="cuda")
+        yield from _leaves(nf.get_aero_from_coordinates(coordinates, alpha, **options))
+
+    expected = [x.clone() for x in results(1.0)]
+    n_kept = len(_arrays._on_gpu)
+    assert n_kept > 0
+    for x in results(1.1):
+        x.fill_(7.0)
+    assert len(_arrays._on_gpu) == n_kept
+    assert all(map(torch.equal, results(1.0), expected))
 
 
 @pytest.mark.parametrize("output", OUTPUTS)

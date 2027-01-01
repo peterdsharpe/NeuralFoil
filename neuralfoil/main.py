@@ -12,6 +12,7 @@ from neuralfoil import _core, _numpy_inference, _spec
 from neuralfoil._arrays import (
     Array,
     as_like,
+    constant,
     full_precision,
     is_casadi,
     join,
@@ -253,10 +254,7 @@ def _evaluate_graph(
     if xp is np:
         y_fused = _numpy_inference.evaluate_model(x, model, scalar_output=scalar_output)
     else:
-        layers = [
-            (as_like(weight, x, is_constant=True), as_like(bias, x, is_constant=True))
-            for weight, bias in model.layers
-        ]
+        layers = [(constant(weight, x), constant(bias, x)) for weight, bias in model.layers]
         output_flip = _spec.OUTPUT_FLIP
         if scalar_output:
             output_weight, output_bias = layers[-1]
@@ -270,12 +268,13 @@ def _evaluate_graph(
                 x,
                 layer_weights_and_biases=layers,
                 input_distribution={  # torch.compile cannot search a constant dictionary for a key
-                    key: model.distribution[key]
-                    for key in (
-                        "confidence_mean_inputs_scaled",
-                        "confidence_input_whitener_scaled",
-                        "confidence_distance_offset",
-                    )
+                    "confidence_mean_inputs_scaled": constant(
+                        model.distribution["confidence_mean_inputs_scaled"], x
+                    ),
+                    "confidence_input_whitener_scaled": constant(
+                        model.distribution["confidence_input_whitener_scaled"], x
+                    ),
+                    "confidence_distance_offset": model.distribution["confidence_distance_offset"],
                 },
                 output_flip=output_flip,
             )
