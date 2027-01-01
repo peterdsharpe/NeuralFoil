@@ -249,7 +249,7 @@ alpha += 1  # New inputs go into the same tensor
 graph.replay()  # New results appear in slope and CD
 ```
 
-For these 1,000 angles, we measured about 1.1 ms for `graph.replay()` and about 15 ms for an ordinary call, on one NVIDIA GB300. Each replay overwrites `slope` and `CD`, so copy what you want to keep, for example with `CD.clone()`. Everything except the numbers in `alpha` stays as it was recorded: the Reynolds number, the airfoil, and the number of angles.
+For these 1,000 angles, we measured about 1.1 ms for `graph.replay()` and about 16 ms for an ordinary call, on one NVIDIA GB300. Each replay overwrites `slope` and `CD`, so copy what you want to keep, for example with `CD.clone()`. Everything except the numbers in `alpha` stays as it was recorded: the Reynolds number, the airfoil, and the number of angles.
 
 ## CasADi and AeroSandbox
 
