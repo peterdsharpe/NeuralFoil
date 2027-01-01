@@ -5,6 +5,8 @@ have no truncation error.
 """
 
 import math
+import subprocess
+import sys
 import warnings
 from types import SimpleNamespace
 from typing import ClassVar
@@ -466,6 +468,32 @@ def test_cuda_first_call_in_a_mode(cuda, mode):
     actual = _drag_and_gradient(torch, x, coordinates)
     _arrays._on_gpu.clear()
     torch.testing.assert_close(actual, _drag_and_gradient(torch, x, coordinates))
+
+
+@pytest.mark.parametrize("xtr_upper", [1e99, -1e99, 10**99, math.inf, np.array(0.7, dtype=object)])
+def test_cuda_takes_the_same_numbers_as_the_cpu(cuda, xtr_upper):
+    """Also numbers beyond single precision's range, which count as the limit."""
+    on_gpu, on_cpu = (
+        nf.get_aero_from_kulfan_parameters(
+            KULFAN_PARAMETERS, cuda.tensor(3.0, device=device), Re=1e6, xtr_upper=xtr_upper
+        )["CD"].item()
+        for device in ("cuda", "cpu")
+    )
+    assert on_gpu == pytest.approx(on_cpu, rel=1e-5)
+
+
+def test_cuda_first_call_after_the_main_thread(cuda):
+    """A script's own threads can outlive its main thread. Then Python starts no thread pools."""
+    script = """
+import threading, torch, neuralfoil as nf, aerosandbox as asb
+shape = asb.KulfanAirfoil("naca2412").kulfan_parameters
+def work():
+    threading.main_thread().join()
+    print(nf.get_aero_from_kulfan_parameters(shape, torch.tensor(3.0, device="cuda"), 1e6)["CD"])
+threading.Thread(target=work).start()
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert "cuda" in result.stdout, result.stderr
 
 
 def test_cuda_keeps_only_constants(cuda):

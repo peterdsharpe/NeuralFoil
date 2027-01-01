@@ -7,7 +7,6 @@ operations in which the libraries differ.
 
 import sys
 from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, nullcontext
 from types import ModuleType
 from typing import Any, TypeAlias
@@ -88,8 +87,10 @@ def as_like(x: Array, like: Array, dtype: Any = None) -> Array:
     if is_torch(like):
         torch, dtype = sys.modules["torch"], dtype or like.dtype
         if like.is_cuda and not is_torch(x) and not torch_is_compiling():
-            if np.ndim(x) == 0:  # Made on the GPU, which takes less time than a copy
-                return torch.full((), x.item(), dtype=dtype, device=like.device)
+            # Numbers are made on the GPU, which takes less time than a copy. But beyond the range of
+            # single precision, `full()` raises an error, and a copy gives infinity
+            if np.ndim(x) == 0 and not 3.4e38 < abs(x) < np.inf:
+                return torch.full((), float(x), dtype=dtype, device=like.device)
             if torch.cuda.is_initialized() and torch.cuda.is_current_stream_capturing():
                 return _copied_by_graph(x, dtype, like.device)
         return torch.as_tensor(x, dtype=dtype, device=like.device)
@@ -106,8 +107,8 @@ def _copied_by_graph(x: np.ndarray, dtype: Any, device: Any) -> Array:
     torch = sys.modules["torch"]
     if torch.__version__ < "2.11":  # There, pinned memory makes the capture fail
         raise RuntimeError(
-            "Before PyTorch 2.11, NeuralFoil can only run in a CUDA graph if its inputs are numbers "
-            "or tensors on the GPU, not arrays of NumPy."
+            "Before PyTorch 2.11, NeuralFoil can only run in a CUDA graph after an ordinary call with "
+            "the same options, and if its inputs are numbers or tensors on the GPU, not arrays of NumPy."
         )
     return torch.as_tensor(x, dtype=dtype).pin_memory().to(device, non_blocking=True)
 
@@ -137,22 +138,30 @@ def constant(x: np.ndarray, like: Array, dtype: Any = None) -> Array:
             return as_like(x, like, dtype)
         # In a new thread, because PyTorch's modes and transforms, such as `torch.inference_mode()`
         # and `torch.func.grad()`, act on one thread, and the tensor must not depend on them
-        with ThreadPoolExecutor(1) as thread:
-            copy = thread.submit(torch.tensor, x, dtype=key[1], device=key[2])
+        try:
+            from concurrent.futures import ThreadPoolExecutor  # Here, since it takes 3 ms
+
+            with ThreadPoolExecutor(1) as thread:
+                copy = thread.submit(torch.tensor, x, dtype=key[1], device=key[2])
+        except RuntimeError:  # Python starts no more threads once the main thread has ended
+            return as_like(x, like, dtype)
         _on_gpu[key] = x, copy.result()
     return _on_gpu[key][1]
 
 
 def cholesky(x: Array) -> Array:
-    """Factorize matrices, which must be positive definite: PyTorch's check waits for a GPU."""
+    """
+    Factorize matrices, which must be positive definite. Others raise an error, but PyTorch's check
+    would wait for a GPU, so there they give NaN.
+    """
     linalg = library(x).linalg
-    return linalg.cholesky_ex(x).L if is_torch(x) else linalg.cholesky(x)
+    return linalg.cholesky_ex(x).L if is_torch(x) and x.is_cuda else linalg.cholesky(x)
 
 
 def inverse(x: Array) -> Array:
-    """Invert matrices, which must be regular: PyTorch's check waits for a GPU."""
+    """Invert matrices, which must be regular. PyTorch's check would wait for a GPU."""
     linalg = library(x).linalg
-    return linalg.inv_ex(x).inverse if is_torch(x) else linalg.inv(x)
+    return linalg.inv_ex(x).inverse if is_torch(x) and x.is_cuda else linalg.inv(x)
 
 
 def full_precision(x: Array) -> AbstractContextManager:
